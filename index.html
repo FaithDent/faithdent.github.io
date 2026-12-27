@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css?v=6"><link rel="icon" href="data:,"></head><body>
+<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css?v=7"><link rel="icon" href="data:,"></head><body>
 <header><b>FaithLab tooth check</b><span id="link" role="status"></span></header>
 <main>
 <section data-step="start" class="card col">
@@ -10,6 +10,7 @@
   <label class="f">Which teeth<select id="view"><option>Front teeth</option><option>Upper teeth</option><option>Lower teeth</option><option>Right side</option><option>Left side</option></select></label>
   <button class="main" id="first">First visit</button>
   <button id="second">I have a file from an earlier visit</button>
+  <a class="btn survey" target="_blank" rel="noopener noreferrer" hidden>Fill in the survey 填寫問卷</a>
   <span class="note">Screening aid, not a diagnosis. The photo is analysed on this device and is never uploaded to a website.</span>
 </section>
 <section data-step="zip" class="card col" hidden>
@@ -59,7 +60,7 @@
   <div id="rWarn" class="warn" hidden></div>
   <div class="nums" id="nums"></div>
   <blockquote id="say"></blockquote><p class="note" id="sayBy"></p>
-  <div class="row" style="margin:14px 0 22px"><button class="main" id="save">Save ZIP</button><button id="toPhone">Send ZIP to the phone</button><button id="refit" hidden>Change the fit</button><button id="again">Take the photo again</button><button id="fresh">New check</button></div>
+  <div class="row" style="margin:14px 0 22px"><button class="main" id="save">Save ZIP</button><button id="toPhone">Send ZIP to the phone</button><button id="refit" hidden>Change the fit</button><button id="again">Take the photo again</button><button id="fresh">New check</button><a class="btn survey" target="_blank" rel="noopener noreferrer" hidden>Fill in the survey 填寫問卷</a></div>
   <div class="pics" id="pics"></div>
   <div id="changeBox" hidden><h2 id="chTitle"></h2><div class="tab"><table id="chTab"></table></div><p class="note" id="chNote"></p></div>
   <h2>Possible caries sites</h2><div class="tab"><table id="sites"></table></div>
@@ -67,5 +68,5 @@
 </section>
 <div id="err" class="warn" role="alert" hidden></div>
 </main>
-<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js?v=6"></script>
+<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js?v=7"></script>
 </body></html>
