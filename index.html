@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css"><link rel="icon" href="data:,"></head><body>
+<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css?v=2"><link rel="icon" href="data:,"></head><body>
 <header><b>FaithLab tooth check</b><span id="link" role="status"></span></header>
 <main>
 <section data-step="start" class="card col">
@@ -33,13 +33,13 @@
   <div id="stage"><video id="video" autoplay playsinline muted></video><img id="still" alt="" hidden><canvas id="over"></canvas><div id="hint" role="status"></div></div>
   <div id="keys">
     <div class="grp" id="gZoom"><span>Zoom</span><button id="zOut" aria-label="Zoom out">−</button><b id="zVal">1.0×</b><button id="zIn" aria-label="Zoom in">+</button></div>
-    <button id="focus">Focus<kbd>F</kbd></button>
-    <button id="light">Light<kbd>L</kbd></button>
+    <button id="focus">Auto focus<kbd>F</kbd></button>
+    <button id="light"><span id="lightText">Light</span><kbd>L</kbd></button>
     <label class="grp" id="gGlare"><span>Less shine</span><input type="range" id="glare" min="1" max="7" value="1" step="1"><b id="glVal">1</b></label>
     <button id="flip">Turn camera</button>
     <button class="main" id="shot">Capture<kbd>Space</kbd></button>
   </div>
-  <p class="note" id="tapNote" style="text-align:center">Click on the picture to focus there.</p>
+  <p class="note" id="tapNote" style="text-align:center"></p>
 </section>
 <section data-step="work" class="card" hidden style="text-align:center"><div class="spin"></div><h1>Analysing the photo</h1><p id="workText"></p></section>
 <section data-step="report" hidden>
@@ -55,5 +55,5 @@
 </section>
 <div id="err" class="warn" role="alert" hidden></div>
 </main>
-<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js"></script>
+<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js?v=2"></script>
 </body></html>

@@ -1,6 +1,6 @@
 // Connection between the two devices: direct (WebRTC). Free public message services (config.js) only help them
 // find each other; what passes there is encrypted with the key that is only in the QR code.
-import { MEETING_POINTS, STUN } from './config.js';
+import { MEETING_POINTS, STUN } from './config.js?v=2';
 const enc = new TextEncoder(), dec = new TextDecoder();
 const DC_PIECE = 16000, WEB_PIECE = 60000;
 const b64 = { to: b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
@@ -97,6 +97,7 @@ export class Link {
     if (pc === this.pc) await this.send({ t: 'sdp', n, d: pc.localDescription.toJSON?.() || pc.localDescription }, null, { web: true });
   }
   async offer(stream = this.stream) {
+    await (this.queue || Promise.resolve()); // let waiting messages leave first
     this.stream = stream; const n = this.offerNo = (this.offerNo || 0) + 1;
     const pc = this.peer(); this.channel(pc.createDataChannel('d'));
     for (const t of stream?.getVideoTracks() || []) { t.contentHint = 'detail'; const s = pc.addTrack(t, stream);
@@ -109,7 +110,7 @@ export class Link {
       else if (n === this.offerNo && this.pc?.signalingState === 'have-local-offer') await this.pc.setRemoteDescription(d);
     } catch (e) { console.warn('sdp', e); }
   }
-  swapTrack(track) { const s = this.pc?.getSenders().find(x => x.track?.kind === 'video' || !x.track); return s?.replaceTrack(track); }
+  async swapTrack(track) { const x = this.pc?.getSenders().find(x => x.track?.kind === 'video'); if (x) await x.replaceTrack(track); }
   end() { if (!this.open) return; if (this.me === 'h') this.send({ t: 'bye' }).catch(() => {});
     this.open = false; setTimeout(() => { this.pc?.close(); this.mq?.forEach(m => m.end()); }, 800); }
 }

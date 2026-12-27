@@ -1,9 +1,9 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js';
-import { compare, place, Guide } from './geometry.js';
-import * as R from './report.js';
+import { Link, newRoom } from './link.js?v=2';
+import { compare, place, Guide } from './geometry.js?v=2';
+import * as R from './report.js?v=2';
 const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.65;
-let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0;
+let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
 function go(s) { step = s; document.querySelectorAll('[data-step]').forEach(e => e.hidden = e.dataset.step !== s); $('err').hidden = true; scrollTo(0, 0); }
 function fail(t) { $('err').textContent = t; $('err').hidden = false; $('err').scrollIntoView({ block: 'nearest' }); }
@@ -11,7 +11,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=2'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const analyse = async img => { const copy = await createImageBitmap(img); return new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, image: copy, thr: THR }, [copy]); }); };
@@ -45,15 +45,18 @@ const tell = (o, b) => link?.send(o, b).catch(e => console.warn(e));
 async function msg(m, bytes) {
   if (m.t === 'hello') { phoneHere = true; if (wantZip) return tell({ t: 'mode', mode: 'zip' }); if (step === 'pair' || step === 'live') live(); else tell({ t: 'mode', mode: 'wait' }); }
   if (m.t === 'zipup') openZip(new Blob([bytes]));
-  if (m.t === 'caps') { caps = m; zoom = m.zoom?.now || 1; keys(); const z = prev?.camera?.zoom; if (z && m.zoom) setZoom(z); }
+  if (m.t === 'caps') { caps = m; if (Date.now() - zoomed > 1200) zoom = m.zoom?.now || 1; light = !!m.lightOn; keys(); const z = prev?.camera?.zoom; if (z && !zoomSet) { zoomSet = true; setZoom(z); } }
   if (m.t === 'noshot') { busy = false; keys(); }
   if (m.t === 'photo') { camera = m.camera; take(new Blob([bytes], { type: 'image/jpeg' })); }
 }
 
 // ---- live view ----
-function live() { busy = false; frameImg = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, teeth: prev.teeth.map(t => t.outline) } }); clearInterval(timer); timer = setInterval(watch, 250);
+function live() { busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, teeth: prev.teeth.map(t => t.outline) } }); clearInterval(timer); timer = setInterval(watch, 250);
   const l = link; setTimeout(() => { if (l === link && step === 'live' && !source()) setHint('No video yet. Put both devices on the same Wi-Fi'); }, 20000); }
-function keys() { $('gZoom').hidden = !caps.zoom; $('light').hidden = !caps.light; $('gGlare').hidden = caps.ev == null; $('focus').hidden = !caps.focus; $('zVal').textContent = zoom.toFixed(1) + '×'; $('tapNote').hidden = !caps.focus; $('shot').disabled = busy || !source(); }
+function keys() { // always visible; grey when the phone's browser does not allow it
+  const on = !!caps.zoom && !busy; $('zIn').disabled = !on || zoom >= caps.zoom.max; $('zOut').disabled = !on || zoom <= caps.zoom.min; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy;
+  $('gGlare').hidden = caps.ev == null; $('zVal').textContent = zoom.toFixed(1) + '×'; $('lightText').textContent = light ? 'Light is on' : 'Light'; $('light').classList.toggle('main', light); $('light').setAttribute('aria-pressed', light); $('shot').disabled = busy || !source();
+  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = !caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') : ''); }
 function source() { const v = $('video'); return frameImg ? { s: frameImg, w: frameImg.width, h: frameImg.height } : v.srcObject && v.videoWidth ? { s: v, w: v.videoWidth, h: v.videoHeight } : null; }
 let hintNow = '', sent = 0;
 function setHint(t, ok = false, score) { $('hint').textContent = score == null ? t : `${t}  ·  match ${Math.round(100 * score)}%`; $('hint').className = ok ? 'ok' : ''; if (t !== hintNow || Date.now() - sent > 1000) { hintNow = t; sent = Date.now(); if (source()) tell({ t: 'hint', text: t, ok }); } }
@@ -65,18 +68,20 @@ function watch() { if (step !== 'live') return clearInterval(timer); const f = s
   const n = d.length / 4, problem = sum / n < 60 ? 'Too dark: use the light' : shine / n > 0.06 ? 'Too much shine: tilt the phone a little' : '';
   let ok = false; if (guide) { const g = guide.score(f.s, f.w, f.h); ok = g.score >= MATCH_OK; setHint(problem || (ok ? 'Good match: hold still and capture' : g.hint || 'Almost there: fit the teeth in the lines'), ok && !problem, g.score); } else setHint(problem || 'Fill the picture with teeth, then capture', false);
   ghost(f, ok); }
-function ghost(f, ok) { const c = $('over'), k = devicePixelRatio || 1, w = c.width = c.clientWidth * k, h = c.height = c.clientHeight * k; if (!prev) return; const g = c.getContext('2d'), a = place(f.w, f.h, w, h), p = place(prev.W, prev.H, f.w, f.h);
+function ghost(f, ok) { const c = $('over'), k = devicePixelRatio || 1, w = c.width = c.clientWidth * k, h = c.height = c.clientHeight * k; const g = c.getContext('2d'), a = place(f.w, f.h, w, h);
+  if (spot) { const X = a.x + a.s * spot.x * f.w, Y = a.y + a.s * spot.y * f.h, q = 26 * k; g.strokeStyle = Date.now() - spot.at < 1200 ? '#ffd54a' : 'rgba(255,213,74,.6)'; g.lineWidth = 2 * k; g.strokeRect(X - q, Y - q, 2 * q, 2 * q); }
+  if (!prev) return; const p = place(prev.W, prev.H, f.w, f.h);
   g.lineWidth = 2 * k; g.strokeStyle = ok ? '#20c554' : '#fff'; g.shadowColor = '#000'; g.shadowBlur = 3 * k; for (const t of prev.teeth) { g.beginPath(); for (const [x, y] of t.outline) g.lineTo(a.x + a.s * (p.x + p.s * x * prev.W), a.y + a.s * (p.y + p.s * y * prev.H)); g.closePath(); g.stroke(); } }
-function setZoom(z) { if (!caps.zoom) return; zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z)); tell({ t: 'set', zoom }); keys(); }
+function setZoom(z) { if (!caps.zoom) return; zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z)); zoomed = Date.now(); tell({ t: 'set', zoom }); keys(); }
 $('zIn').onclick = () => setZoom(zoom * 1.15); $('zOut').onclick = () => setZoom(zoom / 1.15);
-$('focus').onclick = () => tell({ t: 'set', focus: [0.5, 0.5] });
-$('light').onclick = () => { light = !light; $('light').classList.toggle('main', light); tell({ t: 'set', light }); };
+$('focus').onclick = () => { spot = null; tell({ t: 'set', auto: true }); };
+$('light').onclick = () => { light = !light; keys(); tell({ t: 'set', light }); };
 $('glare').oninput = () => { const v = +$('glare').value; $('glVal').textContent = v; tell({ t: 'set', ev: caps.ev * (v - 1) / 6 }); };
-$('flip').onclick = () => { light = false; $('light').classList.remove('main'); tell({ t: 'set', flip: true }); };
+$('flip').onclick = () => { light = false; caps = {}; spot = null; keys(); tell({ t: 'set', flip: true }); };
 $('shot').onclick = () => { if (busy || !source()) return; busy = true; keys(); setHint('Hold still…'); tell({ t: 'shot' }); const l = link; setTimeout(() => { if (busy && step === 'live' && l === link) { busy = false; keys(); setHint('No photo arrived. Please try again.'); } }, 30000); };
-$('stage').onclick = e => { const f = source(); if (!f || !caps.focus) return; const r = $('stage').getBoundingClientRect(), p = place(f.w, f.h, r.width, r.height), x = (e.clientX - r.left - p.x) / (f.w * p.s), y = (e.clientY - r.top - p.y) / (f.h * p.s); if (x >= 0 && x <= 1 && y >= 0 && y <= 1) tell({ t: 'set', focus: [x, y] }); };
+$('stage').onclick = e => { const f = source(); if (!f || !caps.focus) return; const r = $('stage').getBoundingClientRect(), p = place(f.w, f.h, r.width, r.height), x = (e.clientX - r.left - p.x) / (f.w * p.s), y = (e.clientY - r.top - p.y) / (f.h * p.s); if (x >= 0 && x <= 1 && y >= 0 && y <= 1) { spot = { x, y, at: Date.now() }; tell({ t: 'set', focus: [x, y] }); } };
 addEventListener('keydown', e => { if (step !== 'live' || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key === ' ') return; const k = { ' ': 'shot', f: 'focus', l: 'light', '+': 'zIn', '=': 'zIn', '-': 'zOut' }[e.key.toLowerCase()];
-  if (k && !$(k).closest('[hidden]')) { e.preventDefault(); $(k).click(); } else if (/^[1-7]$/.test(e.key) && !$('gGlare').hidden) { $('glare').value = e.key; $('glare').oninput(); } });
+  if (k && !$(k).closest('[hidden]') && !$(k).disabled) { e.preventDefault(); $(k).click(); } else if (/^[1-7]$/.test(e.key) && !$('gGlare').hidden) { $('glare').value = e.key; $('glare').oninput(); } });
 $('fileShot').onclick = () => $('photoFile').click();
 $('photoFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { camera = null; take(f, true); } };
 
