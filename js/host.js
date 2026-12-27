@@ -1,8 +1,8 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=7';
-import { compare, place, Guide, roles, fitTeeth, Fitter, change, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=7';
-import * as R from './report.js?v=7';
-import { SURVEY_URL } from './config.js?v=7';
+import { Link, newRoom } from './link.js?v=8';
+import { compare, place, Guide, roles, fitTeeth, Fitter, change, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=8';
+import * as R from './report.js?v=8';
+import { SURVEY_URL } from './config.js?v=8';
 document.querySelectorAll('.survey').forEach(a => { a.hidden = !SURVEY_URL; if (SURVEY_URL) a.href = SURVEY_URL; });
 const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.65;
 let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
@@ -13,7 +13,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=7'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=8'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const analyse = async img => { const copy = await createImageBitmap(img); return new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, image: copy, thr: THR }, [copy]); }); };
@@ -21,6 +21,7 @@ const analyse = async img => { const copy = await createImageBitmap(img); return
 // ---- start ----
 $('first').onclick = () => { reset(); person = $('person').value.trim(); pair(); };
 $('second').onclick = () => { reset(); person = $('person').value.trim(); go('zip'); };
+const showGuide = () => import('./guide.js?v=8').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { reset(); go('start'); });
 $('zipHere').onclick = () => $('zipFile').click();
 $('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openZip(f); };
