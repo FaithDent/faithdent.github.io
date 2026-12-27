@@ -1,20 +1,20 @@
 // Second device: camera only. All buttons are on the first device.
-import { Link } from './link.js?v=2';
-import { place } from './geometry.js?v=2';
+import { Link } from './link.js?v=3';
+import { place } from './geometry.js?v=3';
 const $ = id => document.getElementById(id), video = $('video'), say = t => $('text').textContent = t, sleep = ms => new Promise(r => setTimeout(r, ms));
 const [room, key] = location.hash.slice(1).split('.');
-let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, crop = null, focusRun = 0;
+let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;
 if (!/^[a-z0-9]{12}$/.test(room || '') || !key) say('Please scan the QR code on the first device again.');
 else {
   const link = new Link(room, key, 'c', { msg, state: s => {
     if (s === 'ended') { stopCam(); say('This check is closed. You can close this page.'); }
     if (s === 'direct') { failedAt = 0; caps(); }
-    if ((s === 'failed' || s === 'lost' || s === 'disconnected') && mode === 'live' && !failedAt) { failedAt = Date.now(); setTimeout(() => { if (!link.direct && mode === 'live' && link.open) link.offer(stream); failedAt = 0; }, 6000); }
+    if ((s === 'failed' || s === 'lost' || s === 'disconnected') && mode === 'live' && !failedAt) { failedAt = Date.now(); setTimeout(() => { if (!link.direct && mode === 'live' && link.open) link.offer(picture()); failedAt = 0; }, 6000); }
   } });
   link.ready.then(() => link.send({ t: 'hello' }, null, { web: true })).then(() => link.offer(null)).catch(() => say('No connection. Check the internet and scan again.'));
 
   async function msg(m, bytes) {
-    if (m.t === 'mode') { mode = m.mode; ghost = m.ghost || null; $('pick').hidden = mode !== 'zip'; $('save').hidden = true;
+    if (m.t === 'mode') { mode = m.mode; ghost = m.ghost || null; $('pick').hidden = mode !== 'zip'; $('save').hidden = $('light').hidden = true;
       if (mode === 'live') await openCam(); else { stopCam(); if (mode === 'zip') say('Choose the ZIP file of your earlier visit.'); if (mode === 'wait') say('Look at the first device.'); } }
     if (m.t === 'hint') { say(m.text); drawGhost(m.ok); }
     if (m.t === 'set') control(m);
@@ -33,11 +33,11 @@ else {
     catch (e) { $('start').hidden = false; return say(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it for this page, then press the button.' : 'The camera could not start. Close other camera apps, then press the button.'); }
     track = stream.getVideoTracks()[0]; video.srcObject = stream; await video.play().catch(() => {});
     try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-    want = {}; digital = 1; crop = null; video.style.transform = ''; await bestCamera();
-    say('Point the camera at the teeth.'); const id = ++stopLive; live(id); await link.offer(stream);
+    want = {}; digital = 1; noLight = false; await bestCamera();
+    $('light').hidden = false; $('light').textContent = 'Turn the light on'; say('Point the camera at the teeth.'); const id = ++stopLive; live(id); await link.offer(picture());
     for (const ms of [300, 1500, 3500]) setTimeout(() => id === stopLive && caps(), ms); // some phones know their light and zoom only after a moment
   }
-  function stopCam(keep) { stopLive++; stream?.getTracks().forEach(t => t.stop()); stream = track = null; video.srcObject = null; if (!keep) lock?.release?.().catch(() => {}); $('over').getContext('2d').clearRect(0, 0, 1e4, 1e4); }
+  function stopCam(keep) { stopLive++; sending = null; made?.getTracks().forEach(t => t.stop()); made = null; stream?.getTracks().forEach(t => t.stop()); stream = track = null; video.srcObject = null; if (!keep) lock?.release?.().catch(() => {}); $('over').getContext('2d').clearRect(0, 0, 1e4, 1e4); }
   // Phones have several rear cameras; only one may have the light. Take the one with light (and zoom).
   async function bestCamera() {
     await sleep(400); const has = () => { const c = track.getCapabilities?.() || {}; return (c.torch ? 2 : 0) + (c.zoom ? 1 : 0); };
@@ -49,46 +49,64 @@ else {
     if (all.length) { track.stop(); try { await use(await open(mine)); } catch {} }
   }
   function caps() { if (!track) return; const c = track.getCapabilities?.() || {}, s = track.getSettings?.() || {}, hw = c.zoom?.max > c.zoom?.min;
-    link.send({ t: 'caps', zoom: hw ? { min: c.zoom.min, max: c.zoom.max, now: s.zoom ?? want.zoom ?? 1 } : { min: 1, max: 4, now: digital, digital: true }, light: !!c.torch, lightOn: !!(s.torch ?? want.torch), ev: c.exposureCompensation?.min < 0 ? c.exposureCompensation.min : null,
+    link.send({ t: 'caps', zoom: hw ? { min: c.zoom.min, max: c.zoom.max, now: s.zoom ?? want.zoom ?? 1 } : { min: 1, max: 4, now: digital, digital: true }, light: !noLight, lightOn: !noLight && !!want.torch, ev: c.exposureCompensation?.min < 0 ? c.exposureCompensation.min : null,
       focus: !!c.focusMode?.length, point: 'pointsOfInterest' in c || !!navigator.mediaDevices.getSupportedConstraints().pointsOfInterest, held: !!want.pointsOfInterest, w: video.videoWidth, h: video.videoHeight }).catch(() => {}); }
   // All wishes are applied together: a phone forgets the light when only the zoom is set
   async function control(m) {
     if (m.flip) { facing = facing === 'environment' ? 'user' : 'environment'; return openCam(); }
     if (!track) return; const c = track.getCapabilities?.() || {};
-    if (m.zoom) { if (c.zoom?.max > c.zoom?.min) want.zoom = Math.min(c.zoom.max, Math.max(c.zoom.min, m.zoom)); else await zoomPicture(Math.min(4, Math.max(1, m.zoom))); }
-    if ('light' in m && c.torch) want.torch = m.light;
+    if (m.zoom) { if (c.zoom?.max > c.zoom?.min) want.zoom = Math.min(c.zoom.max, Math.max(c.zoom.min, m.zoom)); else { digital = Math.min(4, Math.max(1, m.zoom)); await show(); } }
+    if (m.rotate) { rot = (rot + 90) % 360; await show(); }
+    if ('light' in m) return setLight(m.light);
     if ('ev' in m && c.exposureCompensation) { want.exposureCompensation = Math.max(c.exposureCompensation.min, m.ev); if (c.exposureMode?.includes('continuous')) want.exposureMode = 'continuous'; }
-    if (m.focus && c.focusMode) { const [x, y] = m.focus.map(v => digital > 1 ? 0.5 + (v - 0.5) / digital : v); want.pointsOfInterest = [{ x, y }]; if (c.focusMode.includes('continuous')) await apply({ ...want, focusMode: 'continuous' }); want.focusMode = c.focusMode.includes('single-shot') ? 'single-shot' : 'continuous'; }
+    if (m.focus && c.focusMode) { want.pointsOfInterest = [toCamera(...m.focus)]; if (c.focusMode.includes('continuous')) await apply({ ...want, focusMode: 'continuous' }); want.focusMode = c.focusMode.includes('single-shot') ? 'single-shot' : 'continuous'; }
     if (m.auto) { delete want.pointsOfInterest; if (c.focusMode?.includes('continuous')) want.focusMode = 'continuous'; else delete want.focusMode; }
     await apply(want); caps();
   }
   async function apply(w) { if (!Object.keys(w).length) return;
     try { await track.applyConstraints({ advanced: [w] }); }
     catch { const one = []; for (const [k, v] of Object.entries(w)) { one.push({ [k]: v }); await track?.applyConstraints({ advanced: one }).catch(() => one.pop()); } } }
-  // Zoom for phones whose browser has no camera zoom: the middle of the picture is sent, larger
-  async function zoomPicture(z) {
-    digital = z; video.style.transform = z > 1 ? `scale(${z})` : '';
-    if (z <= 1) { crop = null; await link.swapTrack(track); return; }
-    if (crop) return; const c = crop = document.createElement('canvas'), g = c.getContext('2d'), id = stopLive; c.width = video.videoWidth; c.height = video.videoHeight;
-    const draw = () => { if (crop !== c || id !== stopLive) return; cut(g, c.width, c.height); requestAnimationFrame(draw); }; draw();
-    await link.swapTrack(c.captureStream(24).getVideoTracks()[0]);
+  // The light is tried even when the browser does not list it; what the camera says afterwards counts
+  async function setLight(on) {
+    if (!track) return; want.torch = on; let ok = true;
+    try { await track.applyConstraints({ advanced: [want] }); } catch { try { await track.applyConstraints({ advanced: [{ torch: on }] }); } catch { ok = false; } }
+    await sleep(150); const s = track?.getSettings?.() || {}, c = track?.getCapabilities?.() || {};
+    if (on && (!ok || s.torch === false || (!('torch' in s) && !c.torch))) { noLight = true; delete want.torch; }
+    $('light').textContent = noLight ? 'Light not possible here' : want.torch ? 'Turn the light off' : 'Turn the light on'; $('light').disabled = noLight; if (noLight) say('This browser cannot switch the light. Use a lamp.'); caps();
   }
-  const cut = (g, W, H) => { const w = video.videoWidth / digital, h = video.videoHeight / digital; g.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) / 2, w, h, 0, 0, W, H); };
+  $('light').onclick = () => setLight(!want.torch);
+
+  // ---- the picture that is sent: always landscape ----
+  // Part of the camera picture (after turning) that is used: all of it when it is wide, else the middle at 4:3; smaller with zoom
+  function part() { const side = rot % 180, w = side ? video.videoHeight : video.videoWidth, h = side ? video.videoWidth : video.videoHeight, H = h > w ? w * 3 / 4 : h; return { w, h, W: w / digital, H: H / digital, full: { w, h: H } }; }
+  function cut(g, W, H) { const p = part(), k = W / p.W; g.save(); g.translate(W / 2, H / 2); g.rotate(rot * Math.PI / 180); g.scale(k, k); g.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2); g.restore(); }
+  function toCamera(x, y) { const p = part(), a = -rot * Math.PI / 180, X = (x - 0.5) * p.W, Y = (y - 0.5) * p.H, clamp = v => Math.min(1, Math.max(0, v)); return { x: clamp(0.5 + (X * Math.cos(a) - Y * Math.sin(a)) / video.videoWidth), y: clamp(0.5 + (X * Math.sin(a) + Y * Math.cos(a)) / video.videoHeight) }; }
+  const plain = () => rot === 0 && digital === 1 && video.videoWidth >= video.videoHeight;
+  const pic = $('pic'), pg = pic.getContext('2d', { alpha: false }); let made = null;
+  function picture() { // stream for the first device
+    $('turn').hidden = rot !== 0 || video.videoWidth >= video.videoHeight; pic.hidden = plain(); video.style.visibility = plain() ? '' : 'hidden';
+    if (plain()) { sending = null; made?.getTracks().forEach(t => t.stop()); made = null; return stream; }
+    size(); if (!sending) { const me = sending = {}, draw = () => { if (sending !== me) return; if (video.videoWidth) { size(); cut(pg, pic.width, pic.height); } requestAnimationFrame(draw); }; draw(); }
+    return made ||= pic.captureStream(24);
+  }
+  function size() { const f = part().full, k = Math.min(1, 1280 / f.w), w = 2 * Math.round(f.w * k / 2), h = 2 * Math.round(f.h * k / 2); if (pic.width !== w || pic.height !== h) { pic.width = w; pic.height = h; } }
+  async function show() { if (track) await link.swapTrack(picture().getVideoTracks()[0]); }
+  video.addEventListener('resize', () => { if (track && mode === 'live') show(); }); // the phone was turned
   // Tells the user when the network blocks the direct video
   async function live(id) { await sleep(20000); if (id === stopLive && !link.direct && link.open) say('This network blocks the video. Put both devices on the same Wi-Fi, or use the hotspot of the phone.'); }
   // The sharpest of 4 pictures, exactly what is on the screen
   async function shoot() {
     if (!video.videoWidth) return link.send({ t: 'noshot' }); say('Hold still…'); let best = null, bs = -1;
     const q = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-    for (let k = 0; k < 4; k++) { const c = document.createElement('canvas'), W = c.width = Math.round(video.videoWidth / Math.min(digital, 1.5)), H = c.height = Math.round(video.videoHeight / Math.min(digital, 1.5)); cut(c.getContext('2d'), W, H);
+    for (let k = 0; k < 4; k++) { const c = document.createElement('canvas'), f = part().full, W = c.width = Math.round(f.w / Math.min(digital, 1.5)), H = c.height = Math.round(f.h / Math.min(digital, 1.5)); cut(c.getContext('2d'), W, H);
       const w = q.canvas.width = 320, h = q.canvas.height = Math.round(320 * H / W); q.drawImage(c, W * 0.2, H * 0.2, W * 0.6, H * 0.6, 0, 0, w, h); const d = q.getImageData(0, 0, w, h).data; let s = 0, n = 0;
       for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = (y * w + x) * 4 + 1, l = 4 * d[i] - d[i - 4] - d[i + 4] - d[i - 4 * w] - d[i + 4 * w]; s += l * l; n++; }
       if (s / n > bs) { bs = s / n; best = c; } await sleep(90); }
     const b = await new Promise(r => best.toBlob(r, 'image/jpeg', 0.95)), z = track?.getSettings?.() || {};
-    try { say('Sending the photo…'); await link.send({ t: 'photo', camera: { width: best.width, height: best.height, zoom: digital > 1 ? +digital.toFixed(2) : z.zoom ?? null, digital_zoom: digital > 1, light: z.torch ?? null, exposure_compensation: z.exposureCompensation ?? null, sharpness: +bs.toFixed(1) } }, b); say('Done. Look at the first device.'); } catch { say('Sending failed. Press Capture again.'); }
+    try { say('Sending the photo…'); await link.send({ t: 'photo', camera: { width: best.width, height: best.height, zoom: digital > 1 ? +digital.toFixed(2) : z.zoom ?? null, digital_zoom: digital > 1, light: !!want.torch, turned_degrees: rot, exposure_compensation: z.exposureCompensation ?? null, sharpness: +bs.toFixed(1) } }, b); say('Done. Look at the first device.'); } catch { say('Sending failed. Press Capture again.'); }
   }
-  function drawGhost(ok) { const c = $('over'), g = c.getContext('2d'), d = devicePixelRatio || 1, w = c.width = innerWidth * d, h = c.height = innerHeight * d; if (!ghost || !video.videoWidth) return;
-    const f = place(video.videoWidth, video.videoHeight, w, h), p = place(ghost.W, ghost.H, video.videoWidth, video.videoHeight); g.lineWidth = 2 * d; g.strokeStyle = ok ? '#20c554' : '#fff';
-    for (const o of ghost.teeth) { g.beginPath(); for (const [x, y] of o) g.lineTo(f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)); g.closePath(); g.stroke(); } }
+  function drawGhost(ok) { const c = $('over'), g = c.getContext('2d'), d = devicePixelRatio || 1, w = c.width = c.clientWidth * d, h = c.height = c.clientHeight * d; if (!ghost || !video.videoWidth) return;
+    const o = part().full, f = place(o.w, o.h, w, h), p = place(ghost.W, ghost.H, o.w, o.h); g.lineWidth = 2 * d; g.strokeStyle = ok ? '#20c554' : '#fff';
+    for (const q of ghost.teeth) { g.beginPath(); for (const [x, y] of q) g.lineTo(f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)); g.closePath(); g.stroke(); } }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && mode === 'live' && (!track || track.readyState === 'ended' || track.muted)) openCam(); });
 }

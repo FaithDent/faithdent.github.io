@@ -1,7 +1,7 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=2';
-import { compare, place, Guide } from './geometry.js?v=2';
-import * as R from './report.js?v=2';
+import { Link, newRoom } from './link.js?v=3';
+import { compare, place, Guide } from './geometry.js?v=3';
+import * as R from './report.js?v=3';
 const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.65;
 let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
@@ -11,7 +11,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=2'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=3'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const analyse = async img => { const copy = await createImageBitmap(img); return new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, image: copy, thr: THR }, [copy]); }); };
@@ -54,9 +54,9 @@ async function msg(m, bytes) {
 function live() { busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, teeth: prev.teeth.map(t => t.outline) } }); clearInterval(timer); timer = setInterval(watch, 250);
   const l = link; setTimeout(() => { if (l === link && step === 'live' && !source()) setHint('No video yet. Put both devices on the same Wi-Fi'); }, 20000); }
 function keys() { // always visible; grey when the phone's browser does not allow it
-  const on = !!caps.zoom && !busy; $('zIn').disabled = !on || zoom >= caps.zoom.max; $('zOut').disabled = !on || zoom <= caps.zoom.min; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy;
+  const on = !!caps.zoom && !busy; $('zIn').disabled = !on || zoom >= caps.zoom.max; $('zOut').disabled = !on || zoom <= caps.zoom.min; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy; $('rotate').disabled = !on;
   $('gGlare').hidden = caps.ev == null; $('zVal').textContent = zoom.toFixed(1) + '×'; $('lightText').textContent = light ? 'Light is on' : 'Light'; $('light').classList.toggle('main', light); $('light').setAttribute('aria-pressed', light); $('shot').disabled = busy || !source();
-  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = !caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') : ''); }
+  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = !caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') + (caps.light ? '' : ' Use a lamp for light.') : ''); }
 function source() { const v = $('video'); return frameImg ? { s: frameImg, w: frameImg.width, h: frameImg.height } : v.srcObject && v.videoWidth ? { s: v, w: v.videoWidth, h: v.videoHeight } : null; }
 let hintNow = '', sent = 0;
 function setHint(t, ok = false, score) { $('hint').textContent = score == null ? t : `${t}  ·  match ${Math.round(100 * score)}%`; $('hint').className = ok ? 'ok' : ''; if (t !== hintNow || Date.now() - sent > 1000) { hintNow = t; sent = Date.now(); if (source()) tell({ t: 'hint', text: t, ok }); } }
@@ -77,10 +77,11 @@ $('zIn').onclick = () => setZoom(zoom * 1.15); $('zOut').onclick = () => setZoom
 $('focus').onclick = () => { spot = null; tell({ t: 'set', auto: true }); };
 $('light').onclick = () => { light = !light; keys(); tell({ t: 'set', light }); };
 $('glare').oninput = () => { const v = +$('glare').value; $('glVal').textContent = v; tell({ t: 'set', ev: caps.ev * (v - 1) / 6 }); };
+$('rotate').onclick = () => { spot = null; tell({ t: 'set', rotate: true }); };
 $('flip').onclick = () => { light = false; caps = {}; spot = null; keys(); tell({ t: 'set', flip: true }); };
 $('shot').onclick = () => { if (busy || !source()) return; busy = true; keys(); setHint('Hold still…'); tell({ t: 'shot' }); const l = link; setTimeout(() => { if (busy && step === 'live' && l === link) { busy = false; keys(); setHint('No photo arrived. Please try again.'); } }, 30000); };
 $('stage').onclick = e => { const f = source(); if (!f || !caps.focus) return; const r = $('stage').getBoundingClientRect(), p = place(f.w, f.h, r.width, r.height), x = (e.clientX - r.left - p.x) / (f.w * p.s), y = (e.clientY - r.top - p.y) / (f.h * p.s); if (x >= 0 && x <= 1 && y >= 0 && y <= 1) { spot = { x, y, at: Date.now() }; tell({ t: 'set', focus: [x, y] }); } };
-addEventListener('keydown', e => { if (step !== 'live' || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key === ' ') return; const k = { ' ': 'shot', f: 'focus', l: 'light', '+': 'zIn', '=': 'zIn', '-': 'zOut' }[e.key.toLowerCase()];
+addEventListener('keydown', e => { if (step !== 'live' || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key === ' ') return; const k = { ' ': 'shot', f: 'focus', l: 'light', r: 'rotate', '+': 'zIn', '=': 'zIn', '-': 'zOut' }[e.key.toLowerCase()];
   if (k && !$(k).closest('[hidden]') && !$(k).disabled) { e.preventDefault(); $(k).click(); } else if (/^[1-7]$/.test(e.key) && !$('gGlare').hidden) { $('glare').value = e.key; $('glare').oninput(); } });
 $('fileShot').onclick = () => $('photoFile').click();
 $('photoFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { camera = null; take(f, true); } };

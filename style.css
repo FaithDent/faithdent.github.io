@@ -15,7 +15,7 @@ label.f{display:grid;gap:4px;font-size:14px;color:var(--mute)}input[type=text],s
 #qr{width:min(300px,100%);margin:6px auto;display:block}#qr svg{width:100%;height:auto;display:block}
 .note{font-size:13.5px;color:var(--mute)}.warn{background:#fff1df;border:1px solid #f2d1ad;color:#7a3800;border-radius:10px;padding:10px 14px;margin:12px 0}
 /* live */
-#stage{position:relative;background:var(--dark);border-radius:14px;overflow:hidden;height:min(68vh,760px);touch-action:manipulation}
+#stage{position:relative;background:var(--dark);border-radius:14px;overflow:hidden;aspect-ratio:4/3;width:min(100%,calc(74vh*4/3));margin:auto;touch-action:manipulation}
 #stage video,#stage img,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#stage canvas{pointer-events:none}
 #hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(8,12,16,.72);color:#fff;border-radius:99px;padding:8px 18px;font-weight:600;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
 #hint.ok{background:#20c554;color:#011705}
@@ -33,5 +33,7 @@ figure canvas{width:100%;display:block;max-height:460px;object-fit:contain;backg
 .spin{width:44px;height:44px;border:5px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:s 1s linear infinite;margin:10px auto}@keyframes s{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
 /* camera phone */
-body.cam{background:var(--dark);color:#fff;height:100dvh;overflow:hidden}body.cam video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}body.cam canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+body.cam{background:var(--dark);color:#fff;height:100dvh;overflow:hidden}#cv{position:fixed;inset:0}#cv>*{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#over{pointer-events:none}
 body.cam .panel{position:fixed;inset:auto 0 0;padding:20px 20px calc(24px + env(safe-area-inset-bottom));background:rgba(8,12,16,.8);display:grid;gap:12px;text-align:center}body.cam p{color:#cfd4d8;margin:0}
+body.cam #light{background:#fff2;color:#fff;border-color:#fff6}
+@media(orientation:landscape){body.cam .panel{inset:0 0 0 auto;width:210px;align-content:center;padding:14px}#cv{right:210px}}
