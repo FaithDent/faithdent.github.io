@@ -1,7 +1,7 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=5';
-import { compare, place, Guide, roles, fitTeeth, Fitter, change, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=5';
-import * as R from './report.js?v=5';
+import { Link, newRoom } from './link.js?v=6';
+import { compare, place, Guide, roles, fitTeeth, Fitter, change, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=6';
+import * as R from './report.js?v=6';
 const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.65;
 let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
@@ -11,7 +11,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=5'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=6'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const analyse = async img => { const copy = await createImageBitmap(img); return new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, image: copy, thr: THR }, [copy]); }); };
