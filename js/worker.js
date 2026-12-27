@@ -8,16 +8,18 @@ let models;
 const load = () => models ||= Promise.all(['yolo_teeth', 'lesion_cam'].map(n => ort.InferenceSession.create(new URL(`../models/${n}.onnx`, location.href).href, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })));
 load().then(() => postMessage({ ready: true }), e => { models = null; postMessage({ ready: false, error: String(e) }); });
 onmessage = async e => {
-  try { const r = await analyse(e.data.image, e.data.thr); postMessage({ id: e.data.id, r }, [r.cam.buffer]); }
+  try { if (e.data.stage === 'teeth') { last = await findTeeth(e.data.image); return postMessage({ id: e.data.id, r: last.show }); }
+    const r = await caries(last, e.data.thr); postMessage({ id: e.data.id, r }, [r.cam.buffer]); }
   catch (x) { console.error(x); postMessage({ id: e.data.id, error: String(x?.message || x) }); }
 };
 
-async function analyse(img, thr) {
-  const [yolo, net] = await load(), W = img.width, H = img.height, t0 = performance.now();
+let last; // the photo of the teeth step, for the caries step
+const canvasPixels = draw => { const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; draw(g); return g.getImageData(0, 0, N, N).data; };
+async function findTeeth(img) {
+  const [yolo] = await load(), W = img.width, H = img.height, t0 = performance.now();
   // 1. Teeth, on the photo fitted into 640 x 640
   const r = Math.min(N / H, N / W), nw = Math.round(W * r), nh = Math.round(H * r), top = Math.round((N - nh) / 2 - 0.1), left = Math.round((N - nw) / 2 - 0.1);
-  const px = (draw) => { const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; draw(g); return g.getImageData(0, 0, N, N).data; };
-  const d1 = px(g => { g.fillStyle = 'rgb(114,114,114)'; g.fillRect(0, 0, N, N); g.drawImage(img, left, top, nw, nh); }), x1 = new Float32Array(3 * M);
+  const d1 = canvasPixels(g => { g.fillStyle = 'rgb(114,114,114)'; g.fillRect(0, 0, N, N); g.drawImage(img, left, top, nw, nh); }), x1 = new Float32Array(3 * M);
   for (let i = 0; i < M; i++) for (let c = 0; c < 3; c++) x1[c * M + i] = d1[i * 4 + c] / 255;
   const yo = await yolo.run({ [yolo.inputNames[0]]: new ort.Tensor('float32', x1, [1, 3, N, N]) });
   const o = yo[yolo.outputNames[0]].data, pr = yo[yolo.outputNames[1]].data, A = yo[yolo.outputNames[0]].dims[2];
@@ -35,24 +37,30 @@ async function analyse(img, thr) {
       for (let u = Math.max(0, Math.floor((bx0 - left) / sx) - 1); u < Math.min(N, (bx1 - left) / sx + 1); u++) { const lx = (u + 0.5) * sx + left; if (lx < bx0 || lx >= bx1 || tid[v * N + u] >= 0) continue;
         if (bilin(m, P, lx / 4 - 0.5, ly / 4 - 0.5) > 0.5) tid[v * N + u] = k; } }
   });
-  // 2. Caries, stage and Grad-CAM, on the teeth only
-  const d2 = px(g => g.drawImage(img, 0, 0, N, N)), x2 = new Float32Array(3 * M), te = new Float32Array(M);
-  for (let i = 0; i < M; i++) { const t = tid[i] >= 0; te[i] = t ? 1 : 0; for (let c = 0; c < 3; c++) x2[c * M + i] = ((t ? d2[i * 4 + c] : 0) / 255 - MEAN[c]) / STD[c]; }
-  const u = await net.run({ input: new ort.Tensor('float32', x2, [1, 3, N, N]), teeth: new ort.Tensor('float32', te, [1, 1, N, N]), thr: new ort.Tensor('float32', [thr], []) });
-  const pl = u.p_lesion.data, ps = u.p_stage.data;
-  // 3. Every tooth and its caries sites; one stage per site (highest mean probability)
   const teeth = [];
   keep.forEach((d, k) => {
     const parts = blobs(i => tid[i] === k), area = parts.reduce((s, p) => s + p.length, 0); if (area < MIN_TOOTH) return;
     const main = parts.reduce((a, b) => b.length > a.length ? b : a); let cx = 0, cy = 0; for (const i of main) { cx += i % N; cy += (i / N) | 0; }
+    teeth.push({ k, conf: d.s, px: area, cx: cx / main.length / N, cy: cy / main.length / N, outline: outline(main), sites: [] });
+  });
+  const ms = Math.round(performance.now() - t0); return { img, tid, W, H, ms, show: { W, H, teeth, ms } };
+}
+async function caries({ img, tid, W, H, ms, show }, thr) {
+  // 2. Caries, stage and Grad-CAM, on the teeth only
+  const [, net] = await load(), t0 = performance.now(), d2 = canvasPixels(g => g.drawImage(img, 0, 0, N, N)), x2 = new Float32Array(3 * M), te = new Float32Array(M);
+  for (let i = 0; i < M; i++) { const t = tid[i] >= 0; te[i] = t ? 1 : 0; for (let c = 0; c < 3; c++) x2[c * M + i] = ((t ? d2[i * 4 + c] : 0) / 255 - MEAN[c]) / STD[c]; }
+  const u = await net.run({ input: new ort.Tensor('float32', x2, [1, 3, N, N]), teeth: new ort.Tensor('float32', te, [1, 1, N, N]), thr: new ort.Tensor('float32', [thr], []) });
+  const pl = u.p_lesion.data, ps = u.p_stage.data;
+  // 3. Every tooth and its caries sites; one stage per site (highest mean probability)
+  const teeth = show.teeth.map(t => { const k = t.k;
     const sites = blobs(i => tid[i] === k && pl[i] >= thr).filter(p => p.length >= MIN_SITE).map(p => {
       const s = [0, 0, 0]; let lp = 0; for (const i of p) { lp += pl[i]; for (let c = 0; c < 3; c++) s[c] += ps[c * M + i]; }
       const q = s.map(v => v / p.length), g = q.indexOf(Math.max(...q)); return { stage: g + 1, prob: q, conf: lp / p.length, px: p.length, outline: outline(p) };
     }).sort((a, b) => b.px - a.px);
-    teeth.push({ conf: d.s, px: area, cx: cx / main.length / N, cy: cy / main.length / N, outline: outline(main), sites });
+    return { ...t, sites };
   });
   const cam = Float32Array.from(u.cam.data), mx = cam.reduce((a, b) => Math.max(a, b), 0) || 1; for (let i = 0; i < cam.length; i++) cam[i] /= mx;
-  return { W, H, thr, teeth, cam, camSize: u.cam.dims[3], camOnSites: u.n_lesion.data[0] > 0, ms: Math.round(performance.now() - t0) };
+  return { W, H, thr, teeth, cam, camSize: u.cam.dims[3], camOnSites: u.n_lesion.data[0] > 0, ms: ms + Math.round(performance.now() - t0) };
 }
 function bilin(m, S, x, y) { x = Math.max(0, Math.min(S - 1, x)); y = Math.max(0, Math.min(S - 1, y)); const a = x | 0, b = y | 0, c = Math.min(S - 1, a + 1), d = Math.min(S - 1, b + 1), f = x - a, g = y - b;
   return (m[b * S + a] * (1 - f) + m[b * S + c] * f) * (1 - g) + (m[d * S + a] * (1 - f) + m[d * S + c] * f) * g; }

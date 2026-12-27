@@ -10,7 +10,11 @@ function fill(poly, w, h, cell) { // every grid cell whose centre is inside the 
     xs.sort((a, b) => a - b); for (let k = 0; k + 1 < xs.length; k += 2) for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(w - 1, Math.ceil(xs[k + 1] - 0.5) - 1); x++) cell(y * w + x); } }
 const grid = (v, long) => { const k = long / Math.max(v.W, v.H); return { w: Math.round(v.W * k), h: Math.round(v.H * k), k }; };
 const at = (poly, g) => poly.map(([x, y]) => [x * g.w, y * g.h]);
-const move = (poly, t) => poly.map(([x, y]) => [t.a * x - t.b * y + t.x, t.b * x + t.a * y + t.y]);
+// A position is a 3 x 3 table of 9 numbers (the last is 1). It can shift, resize, roll, stretch and tilt.
+export const apply = (T, x, y) => { const w = T[6] * x + T[7] * y + 1; return [(T[0] * x + T[1] * y + T[2]) / w, (T[3] * x + T[4] * y + T[5]) / w]; };
+export const mul = (A, B) => { const o = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(A[3 * r] * B[c] + A[3 * r + 1] * B[3 + c] + A[3 * r + 2] * B[6 + c]); return o.map(v => v / o[8]); };
+export const inverse = ([a, b, c, d, e, f, g, h, i]) => { const o = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d]; return o.map(v => v / o[8]); };
+const scale = k => [k, 0, 0, 0, k, 0, 0, 0, 1], move = (poly, t) => poly.map(([x, y]) => apply(t, x, y));
 /** Where the earlier photo is drawn in a frame of w x h (whole photo visible, centred). */
 export const place = (W, H, w, h) => { const s = Math.min(w / W, h / H); return { s, x: (w - W * s) / 2, y: (h - H * s) / 2 }; };
 
@@ -21,7 +25,7 @@ function fit(prev, cur, long = 240) {
   const old = prev.teeth.map(t => at(t.outline, gp)), om = new Uint8Array(gp.w * gp.h); for (const p of old) fill(p, gp.w, gp.h, i => om[i] = 1);
   const centre = (m, W) => { let n = 0, x = 0, y = 0; m.forEach((v, i) => { if (v) { n++; x += i % W + 0.5; y += ((i / W) | 0) + 0.5; } }); return { n, x: x / n, y: y / n }; };
   const A = centre(om, gp.w), B = centre(live, w); if (!A.n || !B.n) return null;
-  const make = p => { const s = Math.exp(p[0]), a = s * Math.cos(p[1]), b = s * Math.sin(p[1]); return { a, b, x: B.x + p[2] - (a * A.x - b * A.y), y: B.y + p[3] - (b * A.x + a * A.y) }; };
+  const make = p => { const s = Math.exp(p[0]), a = s * Math.cos(p[1]), b = s * Math.sin(p[1]); return [a, -b, B.x + p[2] - (a * A.x - b * A.y), b, a, B.y + p[3] - (b * A.x + a * A.y), 0, 0, 1]; };
   const seen = new Int32Array(w * h); let round = 0;
   const iou = p => { round++; const t = make(p); let I = 0, n = 0; for (const q of old) fill(move(q, t), w, h, i => { if (seen[i] !== round) { seen[i] = round; n++; if (live[i]) I++; } }); return n + B.n - I ? I / (n + B.n - I) : 0; };
   // Start from the outline on the screen and from the centres of the teeth; keep the better end
@@ -53,35 +57,43 @@ export function roles(v) {
   v.teeth.forEach((t, i) => { if (!t.sites.length) return; const [l, r] = neighbours(P, i); if ([l, r].some(k => k >= 0 && v.teeth[k].sites.length)) return; const k = r >= 0 ? r : l; if (k >= 0) out[k] = 'next'; });
   return out;
 }
-/** Teeth that are used for fitting: red and blue; all teeth if none is diseased. */
-export const fitTeeth = rs => rs.includes('sick') ? rs.map((x, i) => x === 'ok' ? -1 : i).filter(i => i >= 0) : rs.map((_, i) => i);
 
-/** Measures the overlap for a position T (earlier photo pixel -> new photo pixel: x' = a x - b y + X, y' = b x + a y + Y). */
+/** Measures and finds a position T (earlier photo pixel -> new photo pixel, 3 x 3 table). */
 export class Fitter {
-  constructor(prev, cur, use, long = 240) { this.prev = prev; this.cur = cur; this.use = use; const gp = this.gp = grid(prev, long), gc = this.gc = grid(cur, long); this.old = use.map(i => at(prev.teeth[i].outline, gp));
+  constructor(prev, cur, long = 240) { this.prev = prev; this.cur = cur; const gp = this.gp = grid(prev, long), gc = this.gc = grid(cur, long); this.old = prev.teeth.map(t => at(t.outline, gp));
     this.lab = new Uint8Array(gc.w * gc.h); this.area = new Int32Array(cur.teeth.length + 1); cur.teeth.forEach((t, k) => fill(at(t.outline, gc), gc.w, gc.h, i => { if (!this.lab[i]) { this.lab[i] = k + 1; this.area[k + 1]++; } })); }
-  toGrid(T) { const k = this.gc.k / this.gp.k; return { a: T.a * k, b: T.b * k, x: T.x * this.gc.k, y: T.y * this.gc.k }; }
-  /** Overlap (shared area / joined area) of each fitted tooth with the new tooth under it, and of all together. Only the part that both photos show counts. */
-  measure(T) { const t = this.toGrid(T), { w, h } = this.gc, k2 = t.a * t.a + t.b * t.b, { w: W, h: H } = this.gp, view = new Uint8Array(w * h), area = new Int32Array(this.area.length); let I = 0, U = 0;
-    fill(move([[0, 0], [W, 0], [W, H], [0, H]], t), w, h, i => { view[i] = 1; area[this.lab[i]]++; });
-    const teeth = this.old.map(p => { const hit = new Int32Array(area.length), whole = shoe(p) * k2; let n = 0, best = 0, v = 0; fill(move(p, t), w, h, i => { n++; hit[this.lab[i]]++; }); if (n < 0.4 * whole) { U += whole; return 0; } // mostly outside the new photo
-      for (let k = 1; k < hit.length; k++) { const q = hit[k] / (n + area[k] - hit[k]); if (hit[k] && q > v) { v = q; best = k; } } I += best ? hit[best] : 0; U += best ? n + area[best] - hit[best] : n; return Math.min(1, v); });
-    return { all: U ? Math.min(1, I / U) : 0, teeth: this.use.map((i, k) => ({ tooth: this.prev.teeth[i].tooth, overlap: teeth[k] })) }; }
-  /** Best position found by the computer: first with all teeth, then exactly on the fitted teeth. */
-  auto() { const f = fit(this.prev, this.cur), kp = this.gp.k, kc = this.gc.k; if (!f) return null; let T = { a: f.t.a * kp / kc, b: f.t.b * kp / kc, x: f.t.x / kc, y: f.t.y / kc };
-    const c = this.centre(), size = Math.sqrt(this.old.reduce((s, p) => s + shoe(p), 0)) / kp, d = [0.03, 0.03, size * 0.04, size * 0.04]; let v = this.measure(T).all;
-    for (let r = 0; r < 6; r++) { for (let m = true, n = 0; m && n < 10; n++) { m = false; for (let k = 0; k < 4; k++) for (const s of [1, -1]) { const q = change(T, c, k === 0 ? Math.exp(s * d[0]) : 1, k === 1 ? s * d[1] : 0, k === 2 ? s * d[2] : 0, k === 3 ? s * d[3] : 0), z = this.measure(q).all; if (z > v) { v = z; T = q; m = true; } } } for (let k = 0; k < 4; k++) d[k] /= 2; }
-    return T; }
+  /** Alignment = shared area / joined area of the earlier teeth and the new teeth under them. Teeth that are outside the new photo do not count in "all", but they do in "search", so that the search cannot win by pushing teeth out. */
+  measure(T) { const t = mul(scale(this.gc.k), mul(T, scale(1 / this.gp.k))), { w, h } = this.gc, { w: W, h: H } = this.gp, area = new Int32Array(this.area.length); let I = 0, U = 0, out = 0;
+    fill(move([[0, 0], [W, 0], [W, H], [0, H]], t), w, h, i => { area[this.lab[i]]++; });
+    const teeth = this.old.map((o, i) => { const p = move(o, t), hit = new Int32Array(area.length), whole = shoe(p); let n = 0, best = 0, v = 0; fill(p, w, h, i => { n++; hit[this.lab[i]]++; }); if (n < 0.4 * whole || !n) { out += whole; return { tooth: this.prev.teeth[i].tooth, overlap: null, k: 0 }; }
+      for (let k = 1; k < hit.length; k++) { const q = hit[k] / (n + area[k] - hit[k]); if (hit[k] && q > v) { v = q; best = k; } } I += best ? hit[best] : 0; U += best ? n + area[best] - hit[best] : n; return { tooth: this.prev.teeth[i].tooth, overlap: Math.min(1, v), k: best }; });
+    const search = U + out ? Math.min(1, I / (U + out)) : 0; return { all: U > out ? Math.min(1, I / U) : search, search, teeth }; }
+  /** Best position found by the computer: first shift, size and roll; then a little tilt and stretch, because the camera is never held exactly the same way twice. */
+  auto() { const f = fit(this.prev, this.cur), kp = this.gp.k, kc = this.gc.k; if (!f) return null; let T = mul(scale(1 / kc), mul(f.t, scale(kp)));
+    const c = this.centre(), size = Math.sqrt(this.old.reduce((s, p) => s + shoe(p), 0)) / kp * Math.sqrt(Math.abs(T[0] * T[4] - T[1] * T[3])), d = [0.03, 0.03, size * 0.03, size * 0.03]; let v = this.measure(T).search;
+    for (let r = 0; r < 6; r++) { for (let m = true, n = 0; m && n < 10; n++) { m = false; for (let k = 0; k < 4; k++) for (const s of [1, -1]) { const q = change(T, c, k === 0 ? Math.exp(s * d[0]) : 1, k === 1 ? s * d[1] : 0, k === 2 ? s * d[2] : 0, k === 3 ? s * d[3] : 0), z = this.measure(q).search; if (z > v) { v = z; T = q; m = true; } } } for (let k = 0; k < 4; k++) d[k] /= 2; }
+    return this.tilt(T); }
+  tilt(T0) { const got = this.measure(T0), pairs = got.teeth.map((q, i) => [q, i]).filter(([q]) => q.overlap > 0.3); if (pairs.length < 5) return T0; // too few teeth to know the tilt
+    const mid = p => p.reduce((s, q) => [s[0] + q[0] / p.length, s[1] + q[1] / p.length], [0, 0]), c = apply(T0, ...Object.values(this.centre())), L = Math.sqrt(this.old.reduce((s, p) => s + shoe(p), 0)) / this.gp.k * Math.sqrt(Math.abs(T0[0] * T0[4] - T0[1] * T0[3])), In = [1 / L, 0, -c[0] / L, 0, 1 / L, -c[1] / L, 0, 0, 1], Out = [L, 0, c[0], 0, L, c[1], 0, 0, 1];
+    const make = u => mul(Out, mul([1 + u[0], u[1], u[2], u[3], 1 + u[4], u[5], u[6], u[7], 1], mul(In, T0)));
+    const worth = u => { const a = 1 + u[0], b = u[1], e = u[3], g = 1 + u[4], S = a * a + b * b + e * e + g * g, D = a * g - b * e; if (D <= 0) return -1; const st = Math.log((S + Math.sqrt(Math.max(0, S * S - 4 * D * D))) / (2 * D)), p = Math.hypot(u[6], u[7]); return st > 0.5 || p > 0.3 ? -1 : this.measure(make(u)).search - 0.08 * st * st - 0.15 * p * p; };
+    // Start 1: no tilt. Start 2: the stretch that brings the middles of the matched teeth together
+    const A = pairs.map(([, i]) => apply(mul(In, T0), ...mid(this.prev.teeth[i].outline.map(([x, y]) => [x * this.prev.W, y * this.prev.H])))), B = pairs.map(([q]) => mid(this.cur.teeth[q.k - 1].outline.map(([x, y]) => [(x * this.cur.W - c[0]) / L, (y * this.cur.H - c[1]) / L])));
+    const solve = r => { const M = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; A.forEach(([x, y], i) => [x, y, 1].forEach((p, j) => { [x, y, 1].forEach((q, k) => M[j][k] += p * q); M[j][3] += p * B[i][r]; })); for (let i = 0; i < 3; i++) { let p = i; for (let k = i; k < 3; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k; [M[i], M[p]] = [M[p], M[i]]; if (Math.abs(M[i][i]) < 1e-9) return null; for (let k = 0; k < 3; k++) if (k !== i) { const f = M[k][i] / M[i][i]; for (let q = i; q < 4; q++) M[k][q] -= f * M[i][q]; } } return M.map((m, i) => m[3] / m[i]); };
+    const X = solve(0), Y = solve(1), starts = [[0, 0, 0, 0, 0, 0, 0, 0]]; if (X && Y) starts.push([X[0] - 1, X[1], X[2], Y[0], Y[1] - 1, Y[2], 0, 0]);
+    let best = { v: worth(starts[0]), u: starts[0] }; for (const s of starts) { const u = [...s]; let v = worth(u); if (v < 0) continue; const d = [0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03];
+      for (let r = 0; r < 5; r++) { for (let m = true, n = 0; m && n < 12; n++) { m = false; for (let k = 0; k < 8; k++) for (const g of [1, -1]) { const o = u[k]; u[k] = o + g * d[k]; const z = worth(u); if (z > v) { v = z; m = true; } else u[k] = o; } } for (let k = 0; k < 8; k++) d[k] /= 2; } if (v > best.v) best = { v, u: [...u] }; }
+    return make(best.u); }
   centre() { let x = 0, y = 0, n = 0; for (const p of this.old) { const a = shoe(p); for (const q of p) { x += q[0] * a / p.length; y += q[1] * a / p.length; } n += a; } return { x: x / n / this.gp.k, y: y / n / this.gp.k }; }
 }
 /** T made larger (s), turned (r, radians) around the earlier point c, and moved (dx, dy). */
-export function change(T, c, s, r, dx, dy) { const cs = s * Math.cos(r), sn = s * Math.sin(r), a = T.a * cs - T.b * sn, b = T.b * cs + T.a * sn, X = T.a * c.x - T.b * c.y + T.x, Y = T.b * c.x + T.a * c.y + T.y; return { a, b, x: X + dx - (a * c.x - b * c.y), y: Y + dy - (b * c.x + a * c.y) }; }
+export function change(T, c, s, r, dx, dy) { const [X, Y] = apply(T, c.x, c.y), a = s * Math.cos(r), b = s * Math.sin(r); return mul([a, -b, X + dx - (a * X - b * Y), b, a, Y + dy - (b * X + a * Y), 0, 0, 1], T); }
 const shoe = p => Math.abs(p.reduce((s, [x, y], i) => { const [X, Y] = p[(i + 1) % p.length]; return s + x * Y - X * y; }, 0)) / 2;
 
 /** Change between two visits. Returns { json, map: {w, h, c} } where c is 1 new, 2 still there, 3 no longer seen.
-    T = position of the earlier photo on the new one, fitter = Fitter with the teeth that were fitted. */
+    T = position of the earlier photo on the new one, fitter = Fitter of these two visits. */
 export function compare(prev, cur, T, fitter) {
-  const got = fitter.measure(T), f = { iou: got.all }, L = 640, gp = grid(prev, L), gc = grid(cur, L), { w, h } = gc, kk = gc.k / gp.k, t = { a: T.a * kk, b: T.b * kk, x: T.x * gc.k, y: T.y * gc.k };
+  const got = fitter.measure(T), f = { iou: got.all }, L = 640, gp = grid(prev, L), gc = grid(cur, L), { w, h } = gc, t = mul(scale(gc.k), mul(T, scale(1 / gp.k)));
   // Which tooth is which: best overlap first
   const lab = new Int16Array(w * h), area = [0]; cur.teeth.forEach((q, k) => { area[k + 1] = 0; fill(at(q.outline, gc), w, h, i => { if (!lab[i]) { lab[i] = k + 1; area[k + 1]++; } }); });
   const pairs = []; prev.teeth.forEach((q, i) => { const hit = new Int32Array(cur.teeth.length + 1); let n = 0; fill(move(at(q.outline, gp), t), w, h, c => { n++; hit[lab[c]]++; }); for (let k = 1; k < hit.length; k++) if (hit[k]) pairs.push([hit[k] / (n + area[k] - hit[k]), i, k - 1]); });
@@ -99,9 +111,10 @@ export function compare(prev, cur, T, fitter) {
   for (const q of prev.teeth) for (const s of q.sites) fill(move(at(s.outline, gp), t), w, h, i => A[i] = 1);
   for (const q of cur.teeth) for (const s of q.sites) fill(at(s.outline, gc), w, h, i => B[i] = 1);
   for (let i = 0; i < c.length; i++) if (V[i] && (A[i] || B[i])) n[c[i] = A[i] && B[i] ? 2 : B[i] ? 1 : 3]++;
-  const all = n[1] + n[2] + n[3];
-  return { map: { w, h, c }, json: { from_visit: prev.visit, to_visit: cur.visit, tooth_overlap: +f.iou.toFixed(3), reliable: f.iou >= GOOD_OVERLAP, limit_points: LIMIT_POINTS,
-    fitted_teeth: got.teeth.map(q => ({ tooth: q.tooth, overlap: +q.overlap.toFixed(3) })), alignment: { scale: +Math.hypot(T.a, T.b).toFixed(4), roll_degrees: +(Math.atan2(T.b, T.a) * 180 / Math.PI).toFixed(2), shift_px: [Math.round(T.x), Math.round(T.y)] }, teeth,
+  const all = n[1] + n[2] + n[3], pct = x => +x.toFixed(1), sum = (list, q) => list.reduce((s, t) => s + q(t), 0), M = [...m].filter(([i, k]) => size[k] > 0.75 && size[k] < 1.33), P = M.map(([i]) => prev.teeth[i]), C = M.map(([, k]) => cur.teeth[k]), share = l => l.length ? pct(100 * sum(l, t => t.lesion_px) / sum(l, t => t.tooth_px)) : 0;
+  const same = { teeth: M.length, before_sites: sum(P, t => t.sites.length), now_sites: sum(C, t => t.sites.length), before_percent: share(P), now_percent: share(C) };
+  return { map: { w, h, c }, json: { from_visit: prev.visit, to_visit: cur.visit, tooth_overlap: +f.iou.toFixed(3), reliable: f.iou >= GOOD_OVERLAP, limit_points: LIMIT_POINTS, same_teeth: same,
+    fitted_teeth: got.teeth.map(q => ({ tooth: q.tooth, overlap: q.overlap == null ? null : +q.overlap.toFixed(3) })), alignment: { percent: pct(100 * f.iou), scale: +Math.sqrt(Math.abs(T[0] * T[4] - T[1] * T[3])).toFixed(4), roll_degrees: +(Math.atan2(T[3], T[0]) * 180 / Math.PI).toFixed(2), shift_px: [Math.round(T[2]), Math.round(T[5])], matrix: T.map(v => +v.toPrecision(7)) }, teeth,
     not_matched: { before: prev.teeth.filter((_, i) => !m.has(i)).map(q => q.tooth), now: cur.teeth.filter((_, k) => !used.has(k)).map(q => q.tooth) },
     lesion_area_share: all ? { new: +(n[1] / all).toFixed(3), still_there: +(n[2] / all).toFixed(3), no_longer_seen: +(n[3] / all).toFixed(3) } : null } };
 }

@@ -1,6 +1,6 @@
 // Second device: camera only. All buttons are on the first device.
-import { Link } from './link.js?v=8';
-import { place } from './geometry.js?v=8';
+import { Link } from './link.js?v=10';
+import { place } from './geometry.js?v=10';
 const $ = id => document.getElementById(id), video = $('video'), say = t => $('text').textContent = t, sleep = ms => new Promise(r => setTimeout(r, ms));
 const [room, key] = location.hash.slice(1).split('.');
 let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;
@@ -72,7 +72,7 @@ else {
     try { await track.applyConstraints({ advanced: [want] }); } catch { try { await track.applyConstraints({ advanced: [{ torch: on }] }); } catch { ok = false; } }
     await sleep(150); const s = track?.getSettings?.() || {}, c = track?.getCapabilities?.() || {};
     if (on && (!ok || s.torch === false || (!('torch' in s) && !c.torch))) { noLight = true; delete want.torch; }
-    $('light').textContent = noLight ? 'Light not possible here' : want.torch ? 'Turn the light off' : 'Turn the light on'; $('light').disabled = noLight; if (noLight) say('This browser cannot switch the light. Use a lamp.'); caps();
+    $('light').textContent = noLight ? 'Light not possible here' : want.torch ? 'Turn the light off' : 'Turn the light on'; $('light').disabled = noLight; if (noLight) say('This browser cannot switch on the flash light.'); caps();
   }
   $('light').onclick = () => setLight(!want.torch);
 
