@@ -1,5 +1,5 @@
 // Pictures, text and ZIP of the report.
-import { LIMIT_POINTS, MIN_OVERLAP } from './geometry.js?v=4';
+import { LIMIT_POINTS, MIN_OVERLAP, ROLE } from './geometry.js?v=5';
 export const STAGES = ['Initial', 'Moderate', 'Advanced'], COLOR = { Initial: '#3cc83c', Moderate: '#ffa500', Advanced: '#e62828' };
 export const CHANGE = [null, ['New', '#eb4034'], ['Still there', '#f0b020'], ['No longer seen', '#38be78']];
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
@@ -36,6 +36,13 @@ export function drawCam(img, v, cam, S) {
   g.drawImage(img, 0, 0); g.globalAlpha = 0.55; g.imageSmoothingQuality = 'high'; g.drawImage(small, 0, 0, W, H); g.restore();
   const u = Math.max(W, H) / 1000, x = 14 * u, y = H - 30 * u, w = 180 * u; for (let i = 0; i < 60; i++) { const [r, q, b] = jet(i / 59); g.fillStyle = `rgb(${r | 0},${q | 0},${b | 0})`; g.fillRect(x + w * i / 60, y, w / 60 + 1, 12 * u); }
   g.fillStyle = '#fff'; g.font = `${14 * u}px system-ui, sans-serif`; g.textBaseline = 'alphabetic'; g.fillText('low', x, y - 5 * u); g.textAlign = 'right'; g.fillText('high', x + w, y - 5 * u); return c; }
+/** Outlines of the earlier visit. P maps a point (0..1 of the earlier photo) to the canvas; u = line width. */
+export function drawOverlay(g, v, rs, P, u) {
+  g.lineJoin = 'round'; const path = o => { g.beginPath(); for (const [x, y] of o) g.lineTo(...P(x, y)); g.closePath(); };
+  for (const want of ['ok', 'next', 'sick']) v.teeth.forEach((t, i) => { if (rs[i] !== want) return; const strong = want !== 'ok'; path(t.outline); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = (strong ? 4.4 : 3) * u; g.stroke(); g.strokeStyle = ROLE[want][1]; g.lineWidth = (strong ? 2.4 : 1.4) * u; g.stroke();
+    for (const s of t.sites || []) { path(s.outline); g.fillStyle = '#ff3b3033'; g.fill(); g.setLineDash([5 * u, 3 * u]); g.lineWidth = 1.6 * u; g.stroke(); g.setLineDash([]); } });
+}
+export function drawFit(img, v, rs, T) { const c = drawOriginal(img); drawOverlay(c.getContext('2d'), v, rs, (x, y) => { x *= v.W; y *= v.H; return [T.a * x - T.b * y + T.x, T.b * x + T.a * y + T.y]; }, Math.max(c.width, c.height) / 900); return c; }
 export function drawChange(img, map) {
   const c = drawOriginal(img), g = c.getContext('2d'), W = c.width, H = c.height, m = canvas(map.w, map.h), mg = m.getContext('2d'), id = mg.createImageData(map.w, map.h), rgb = CHANGE.map(x => x && [1, 3, 5].map(i => parseInt(x[1].slice(i, i + 2), 16)));
   const d = g.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { const y = 0.8 * (0.3 * d.data[i] + 0.59 * d.data[i + 1] + 0.11 * d.data[i + 2]); d.data[i] = d.data[i + 1] = d.data[i + 2] = y; } g.putImageData(d, 0, 0);
@@ -91,7 +98,7 @@ export async function readZip(blob) {
   if (j.format !== 'faithlab-web' || !Array.isArray(j.visits) || !j.visits.length || j.visits.length > 50) bad('This ZIP is not from this website.');
   const visits = [];
   for (const [i, v] of j.visits.entries()) { if (!(v.W > 0 && v.H > 0) || !Array.isArray(v.teeth) || !v.teeth.every(t => outline(t.outline) && /^T\d+$/.test(t.tooth) && Number.isFinite(t.area_percent) && Array.isArray(t.sites) && t.sites.every(s => outline(s.outline) && STAGES.includes(s.stage))) || v.visit !== i + 1) bad(`Visit ${i + 1} in this ZIP is damaged.`);
-    const files = {}; for (const n of ['original.jpg', 'contours.jpg', 'gradcam.jpg', 'change.jpg', 'report.jpg']) { const e = z.file(`visit_${v.visit}/${n}`); if (e) files[n] = new Blob([await e.async('arraybuffer')], { type: 'image/jpeg' }); }
+    const files = {}; for (const n of ['original.jpg', 'contours.jpg', 'gradcam.jpg', 'overlay.jpg', 'change.jpg', 'report.jpg']) { const e = z.file(`visit_${v.visit}/${n}`); if (e) files[n] = new Blob([await e.async('arraybuffer')], { type: 'image/jpeg' }); }
     files['original.jpg'] || bad(`The photo of visit ${v.visit} is missing.`); visits.push({ json: v, files }); }
   return { person: typeof j.person === 'string' ? j.person : '', visits };
 }

@@ -1,7 +1,7 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=4';
-import { compare, place, Guide } from './geometry.js?v=4';
-import * as R from './report.js?v=4';
+import { Link, newRoom } from './link.js?v=5';
+import { compare, place, Guide, roles, fitTeeth, Fitter, change, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=5';
+import * as R from './report.js?v=5';
 const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.65;
 let step = 'start', link, prev = null, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
@@ -11,7 +11,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=4'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=5'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const analyse = async img => { const copy = await createImageBitmap(img); return new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, image: copy, thr: THR }, [copy]); }); };
@@ -23,9 +23,9 @@ document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { reset(
 $('zipHere').onclick = () => $('zipFile').click();
 $('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openZip(f); };
 $('zipPhone').onclick = () => { wantZip = true; pair(); };
-function reset() { clearInterval(timer); link?.end(); link = null; prev = guide = cur = frameImg = camera = null; visits = []; wantZip = phoneHere = busy = false; caps = {}; $('link').textContent = ''; $('video').srcObject = null; $('still').hidden = true; }
+function reset() { clearInterval(timer); link?.end(); link = null; prev = guide = cur = frameImg = camera = fresh = null; unfreeze(); visits = []; wantZip = phoneHere = busy = false; caps = {}; $('link').textContent = ''; $('video').srcObject = null; $('still').hidden = true; }
 async function openZip(blob) {
-  try { const z = await R.readZip(blob), v = z.visits.at(-1), img = await createImageBitmap(v.files['original.jpg']); visits = z.visits; prev = v.json; person ||= z.person; $('person').value = person; if ([...$('view').options].some(o => o.value === prev.view)) $('view').value = prev.view; guide = prev.teeth.length ? new Guide(img, prev) : null; wantZip = false; }
+  try { const z = await R.readZip(blob), v = z.visits.at(-1), img = await createImageBitmap(v.files['original.jpg']); visits = z.visits; prev = v.json; prevRoles = roles(prev); person ||= z.person; $('person').value = person; if ([...$('view').options].some(o => o.value === prev.view)) $('view').value = prev.view; guide = prev.teeth.length ? new Guide(img, prev) : null; wantZip = false; }
   catch (e) { fail(e.message); return; }
   $('err').hidden = true; if (link && phoneHere) live(); else if (link) $('pairText').textContent = pairHelp(); else pair();
 }
@@ -46,22 +46,31 @@ async function msg(m, bytes) {
   if (m.t === 'hello') { phoneHere = true; if (wantZip) return tell({ t: 'mode', mode: 'zip' }); if (step === 'pair' || step === 'live') live(); else tell({ t: 'mode', mode: 'wait' }); }
   if (m.t === 'zipup') openZip(new Blob([bytes]));
   if (m.t === 'caps') { caps = m; if (Date.now() - zoomed > 1200) zoom = m.zoom?.now || 1; light = !!m.lightOn; keys(); const z = prev?.camera?.zoom; if (z && !zoomSet) { zoomSet = true; setZoom(z); } }
-  if (m.t === 'noshot') { busy = false; keys(); }
-  if (m.t === 'photo') { camera = m.camera; take(new Blob([bytes], { type: 'image/jpeg' })); }
+  if (m.t === 'noshot') { busy = false; unfreeze(); keys(); }
+  if (m.t === 'photo') { camera = m.camera; const b = new Blob([bytes], { type: 'image/jpeg' }); if (step !== 'live') return; freezing ? showFrozen(b) : take(b); }
 }
 
+// ---- freeze: takes the full photo, so that you inspect exactly the picture that will be used ----
+let prevRoles = [], freezing = false, frozen = null, look = { s: 1, x: 0, y: 0 };
+function freeze() { if (frozen || freezing) { unfreeze(); setHint('Live again'); return; } if (busy || !source()) return; freezing = busy = true; $('video').pause(); keys(); setHint('Freezing: hold still…'); ask(); }
+function showFrozen(b) { frozen = b; freezing = busy = false; $('frozen').src = URL.createObjectURL(b); $('frozen').hidden = false; look = { s: 1, x: 0, y: 0 }; lookAt(); keys(); setHint(mouse() ? 'Frozen. Enter or Space: use it · Shift: live again' : 'Frozen. Use it, or go back to live'); }
+function unfreeze() { if (freezing) busy = false; freezing = false; frozen = null; const f = $('frozen'); if (f.src) URL.revokeObjectURL(f.src); f.removeAttribute('src'); f.hidden = true; look = { s: 1, x: 0, y: 0 }; lookAt(); $('video').play().catch(() => {}); }
+const mouse = () => matchMedia('(hover:hover)').matches;
+function lookAt() { const m = 50 * (look.s - 1); look.x = Math.min(m, Math.max(-m, look.x)); look.y = Math.min(m, Math.max(-m, look.y)); const t = look.s === 1 ? '' : `translate(${look.x}%,${look.y}%) scale(${look.s})` + (mirror ? ' scaleX(-1)' : ''); $('frozen').style.transform = $('over').style.transform = t; }
+function ask() { tell({ t: 'shot' }); const l = link; setTimeout(() => { if (busy && step === 'live' && l === link) { busy = false; unfreeze(); keys(); setHint('No photo arrived. Please try again.'); } }, 30000); }
+
 // ---- live view ----
-function live() { busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, teeth: prev.teeth.map(t => t.outline) } }); clearInterval(timer); timer = setInterval(watch, 250);
+function live() { busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, roles: prevRoles, teeth: prev.teeth.map(t => t.outline) } }); unfreeze(); clearInterval(timer); timer = setInterval(watch, 250);
   const l = link; setTimeout(() => { if (l === link && step === 'live' && !source()) setHint('No video yet. Put both devices on the same Wi-Fi'); }, 20000); }
 function keys() { // always visible; grey when the phone's browser does not allow it
-  const on = !!caps.zoom && !busy; $('zIn').disabled = !on || zoom >= caps.zoom.max; $('zOut').disabled = !on || zoom <= caps.zoom.min; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy; $('rotate').disabled = !on;
-  $('gGlare').hidden = caps.ev == null; $('zVal').textContent = zoom.toFixed(1) + '×'; $('lightText').textContent = light ? 'Light is on' : 'Light'; $('light').classList.toggle('main', light); $('light').setAttribute('aria-pressed', light); $('shot').disabled = busy || !source();
-  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = !caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') + (caps.light ? '' : ' Use a lamp for light.') : ''); }
+  const on = !!caps.zoom && !busy && !frozen, z = frozen ? look.s : zoom; $('zIn').disabled = frozen ? z >= 5 : !on || zoom >= caps.zoom.max; $('zOut').disabled = frozen ? z <= 1 : !on || zoom <= caps.zoom.min; $('freezeText').textContent = frozen ? 'Live again' : 'Freeze'; $('freeze').classList.toggle('main', !!frozen); $('freeze').disabled = !source() || (busy && !freezing); $('shotText').textContent = frozen ? 'Use this photo' : 'Capture'; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy || !!frozen; $('rotate').disabled = !on;
+  $('gGlare').hidden = caps.ev == null; $('zVal').textContent = z.toFixed(1) + '×'; $('lightText').textContent = light ? 'Light is on' : 'Light'; $('light').classList.toggle('main', light); $('light').setAttribute('aria-pressed', light); $('shot').disabled = busy || !source();
+  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = frozen ? 'Zoom in to inspect. Drag the picture to move it.' : !caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') + (caps.light ? '' : ' Use a lamp for light.') : ''); }
 function source() { const v = $('video'); return frameImg ? { s: frameImg, w: frameImg.width, h: frameImg.height } : v.srcObject && v.videoWidth ? { s: v, w: v.videoWidth, h: v.videoHeight } : null; }
 let hintNow = '', sent = 0;
 function setHint(t, ok = false, score) { const see = mirror ? SWAP[t] || t : t; $('hint').textContent = score == null ? see : `${see}  ·  match ${Math.round(100 * score)}%`; $('hint').className = ok ? 'ok' : ''; if (t !== hintNow || Date.now() - sent > 1000) { hintNow = t; sent = Date.now(); if (source()) tell({ t: 'hint', text: t, ok }); } }
 const probe = new OffscreenCanvas(96, 96).getContext('2d', { willReadFrequently: true });
-function watch() { if (step !== 'live') return clearInterval(timer); const f = source(); keys(); if (!f || busy) return;
+function watch() { if (step !== 'live') return clearInterval(timer); const f = source(); keys(); if (!f || busy || frozen) return;
   // Light and shine in the middle of the picture
   probe.drawImage(f.s, f.w * 0.2, f.h * 0.2, f.w * 0.6, f.h * 0.6, 0, 0, 96, 96); const d = probe.getImageData(0, 0, 96, 96).data; let sum = 0, shine = 0;
   for (let i = 0; i < d.length; i += 4) { const a = Math.max(d[i], d[i + 1], d[i + 2]), b = Math.min(d[i], d[i + 1], d[i + 2]); sum += a; if (a >= 235 && (a - b) / a <= 0.15) shine++; }
@@ -71,23 +80,54 @@ function watch() { if (step !== 'live') return clearInterval(timer); const f = s
 function ghost(f, ok) { const c = $('over'), k = devicePixelRatio || 1, w = c.width = c.clientWidth * k, h = c.height = c.clientHeight * k; const g = c.getContext('2d'), a = place(f.w, f.h, w, h);
   if (spot) { const X = a.x + a.s * spot.x * f.w, Y = a.y + a.s * spot.y * f.h, q = 26 * k; g.strokeStyle = Date.now() - spot.at < 1200 ? '#ffd54a' : 'rgba(255,213,74,.6)'; g.lineWidth = 2 * k; g.strokeRect(X - q, Y - q, 2 * q, 2 * q); }
   if (!prev) return; const p = place(prev.W, prev.H, f.w, f.h);
-  g.lineWidth = 2 * k; g.strokeStyle = ok ? '#20c554' : '#fff'; g.shadowColor = '#000'; g.shadowBlur = 3 * k; for (const t of prev.teeth) { g.beginPath(); for (const [x, y] of t.outline) g.lineTo(a.x + a.s * (p.x + p.s * x * prev.W), a.y + a.s * (p.y + p.s * y * prev.H)); g.closePath(); g.stroke(); } }
+  R.drawOverlay(g, prev, prevRoles, (x, y) => [a.x + a.s * (p.x + p.s * x * prev.W), a.y + a.s * (p.y + p.s * y * prev.H)], k * (ok ? 1.3 : 1)); }
 function setZoom(z) { if (!caps.zoom) return; zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z)); zoomed = Date.now(); tell({ t: 'set', zoom }); keys(); }
-$('zIn').onclick = () => setZoom(zoom * 1.15); $('zOut').onclick = () => setZoom(zoom / 1.15);
+const zoomBy = q => { if (frozen) { look.s = Math.min(5, Math.max(1, look.s * q)); if (look.s < 1.05) look.s = 1; lookAt(); keys(); } else setZoom(zoom * q); };
+$('zIn').onclick = () => zoomBy(1.15); $('zOut').onclick = () => zoomBy(1 / 1.15);
 $('focus').onclick = () => { spot = null; tell({ t: 'set', auto: true }); };
 $('light').onclick = () => { light = !light; keys(); tell({ t: 'set', light }); };
 $('glare').oninput = () => { const v = +$('glare').value; $('glVal').textContent = v; tell({ t: 'set', ev: caps.ev * (v - 1) / 6 }); };
 // Mirror view: only what the first device shows. The photo, the report and the phone stay as they are.
 let mirror = false; const SWAP = { 'Move right →': '← Move left', '← Move left': 'Move right →' };
-function setMirror(on) { mirror = on; $('mirror').checked = on; $('stage').classList.toggle('mirror', on); try { localStorage.setItem('mirror', on ? '1' : ''); } catch {} }
+function setMirror(on) { mirror = on; $('mirror').checked = on; $('stage').classList.toggle('mirror', on); lookAt(); try { localStorage.setItem('mirror', on ? '1' : ''); } catch {} }
 $('mirror').onchange = () => setMirror($('mirror').checked);
 try { setMirror(localStorage.getItem('mirror') === '1'); } catch {}
 $('rotate').onclick = () => { spot = null; tell({ t: 'set', rotate: true }); };
 $('flip').onclick = () => { light = false; caps = {}; spot = null; keys(); tell({ t: 'set', flip: true }); };
-$('shot').onclick = () => { if (busy || !source()) return; busy = true; keys(); setHint('Hold still…'); tell({ t: 'shot' }); const l = link; setTimeout(() => { if (busy && step === 'live' && l === link) { busy = false; keys(); setHint('No photo arrived. Please try again.'); } }, 30000); };
-$('stage').onclick = e => { const f = source(); if (!f || !caps.focus) return; const r = $('stage').getBoundingClientRect(), p = place(f.w, f.h, r.width, r.height), x = ((mirror ? r.right - e.clientX : e.clientX - r.left) - p.x) / (f.w * p.s), y = (e.clientY - r.top - p.y) / (f.h * p.s); if (x >= 0 && x <= 1 && y >= 0 && y <= 1) { spot = { x, y, at: Date.now() }; tell({ t: 'set', focus: [x, y] }); } };
-addEventListener('keydown', e => { if (step !== 'live' || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key === ' ') return; const k = { ' ': 'shot', f: 'focus', l: 'light', r: 'rotate', m: 'mirror', '+': 'zIn', '=': 'zIn', '-': 'zOut' }[e.key.toLowerCase()];
-  if (k && !$(k).closest('[hidden]') && !$(k).disabled) { e.preventDefault(); $(k).click(); } else if (/^[1-7]$/.test(e.key) && !$('gGlare').hidden) { $('glare').value = e.key; $('glare').oninput(); } });
+$('shot').onclick = () => { if (frozen) { const b = frozen; unfreeze(); return take(b); } if (busy || !source()) return; busy = true; keys(); setHint('Hold still…'); ask(); };
+$('freeze').onclick = freeze;
+let grab = null; $('stage').addEventListener('pointerdown', e => { if (frozen && look.s > 1) { grab = [e.clientX, e.clientY, look.x, look.y]; $('stage').setPointerCapture(e.pointerId); } });
+$('stage').addEventListener('pointermove', e => { if (!grab) return; look.x = grab[2] + 100 * (e.clientX - grab[0]) / $('stage').clientWidth; look.y = grab[3] + 100 * (e.clientY - grab[1]) / $('stage').clientHeight; lookAt(); });
+for (const n of ['pointerup', 'pointercancel']) $('stage').addEventListener(n, () => grab = null);
+$('stage').onclick = e => { const f = source(); if (!f || !caps.focus || frozen || busy) return; const r = $('stage').getBoundingClientRect(), p = place(f.w, f.h, r.width, r.height), x = ((mirror ? r.right - e.clientX : e.clientX - r.left) - p.x) / (f.w * p.s), y = (e.clientY - r.top - p.y) / (f.h * p.s); if (x >= 0 && x <= 1 && y >= 0 && y <= 1) { spot = { x, y, at: Date.now() }; tell({ t: 'set', focus: [x, y] }); } };
+// Shift counts only when it is pressed alone, because + needs Shift on many keyboards
+let shiftAlone = false; addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && step === 'live' && !$('freeze').disabled) $('freeze').click(); shiftAlone = false; });
+addEventListener('pointerdown', () => shiftAlone = false);
+const LIVE = { ' ': 'shot', enter: 'shot', f: 'focus', l: 'light', r: 'rotate', m: 'mirror', '+': 'zIn', '=': 'zIn', q: 'zIn', arrowup: 'zIn', '-': 'zOut', a: 'zOut', arrowdown: 'zOut' };
+const FIT = { enter: 'fitOk', ' ': 'fitOk', b: 'fitBest', q: 'fitIn', a: 'fitOut', '+': 'fitIn', '=': 'fitIn', '-': 'fitOut', x: 'fitR', z: 'fitL' }, NUDGE = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
+addEventListener('keydown', e => { shiftAlone = e.key === 'Shift' && !e.ctrlKey && !e.altKey && !e.metaKey; if ((step !== 'live' && step !== 'fit') || e.ctrlKey || e.metaKey || e.altKey) return; const key = e.key.toLowerCase();
+  if (step === 'fit' && NUDGE[key]) { e.preventDefault(); const k = (e.shiftKey ? 10 : 1) * fresh.img.width / 1000; return fitChange(1, 0, NUDGE[key][0] * k, NUDGE[key][1] * k); }
+  if (step === 'live' && document.activeElement?.type === 'range' && key.startsWith('arrow')) return;
+  const k = (step === 'live' ? LIVE : FIT)[key]; if (k) { e.preventDefault(); if (document.activeElement !== document.body) document.activeElement?.blur(); if (e.repeat && !/^(zIn|zOut|fitIn|fitOut|fitL|fitR)$/.test(k)) return; if (!$(k).disabled) $(k).click(); }
+  else if (step === 'live' && /^[1-7]$/.test(e.key) && !$('gGlare').hidden) { $('glare').value = e.key; $('glare').oninput(); } });
+
+// ---- fitting the earlier visit on the new photo ----
+let fresh = null, fitDraw = 0; // fresh = { blob, img, r, info, cur, fitter, T, best, byHand }
+function openFit() { go('fit'); $('fitTitle').textContent = `Fit visit ${prev.visit} on the new photo`; $('fitKey').replaceChildren(legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x]).concat([['Teeth in the new photo', '#fff']]))); requestAnimationFrame(drawFitting); }
+function drawFitting() { fitDraw = 0; if (step !== 'fit' || !fresh) return; const c = $('fitC'), F = fresh, W = c.clientWidth * (devicePixelRatio || 1), k = W / F.img.width; if (!W) return; c.width = W; c.height = F.img.height * k; const g = c.getContext('2d'), u = Math.max(c.width, c.height) / 900; g.drawImage(F.img, 0, 0, c.width, c.height);
+  g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.2 * u; g.setLineDash([4 * u, 4 * u]); for (const t of F.cur.teeth) { g.beginPath(); for (const [x, y] of t.outline) g.lineTo(x * c.width, y * c.height); g.closePath(); g.stroke(); } g.setLineDash([]);
+  R.drawOverlay(g, prev, prevRoles, (x, y) => { x *= prev.W; y *= prev.H; return [k * (F.T.a * x - F.T.b * y + F.T.x), k * (F.T.b * x + F.T.a * y + F.T.y)]; }, u);
+  const m = F.fitter.measure(F.T); if (!F.best || m.all > F.best.v + 1e-6) F.best = { v: m.all, T: F.T }; const p = x => Math.round(100 * x) + '%';
+  $('fitNow').textContent = p(m.all); $('fitNow').className = m.all >= GOOD_OVERLAP ? 'good' : m.all >= MIN_OVERLAP ? 'mid' : 'low'; $('fitTop').textContent = p(F.best.v); $('fitEach').textContent = m.teeth.map(t => `${t.tooth} ${p(t.overlap)}`).join('   ');
+  $('fitWord').textContent = m.all >= GOOD_OVERLAP ? 'Good fit' : m.all >= MIN_OVERLAP ? 'Move or resize a little more' : 'Too low: the teeth do not fit yet'; $('fitBest').disabled = F.T === F.best.T; }
+function fitChange(s, r, dx, dy, at) { const F = fresh; if (!F) return; F.T = change(F.T, at || F.fitter.centre(), s, r, dx, dy); F.byHand = true; if (!fitDraw) fitDraw = requestAnimationFrame(drawFitting); }
+const fingers = new Map(), fc = $('fitC'); fc.addEventListener('pointerdown', e => { fingers.set(e.pointerId, [e.clientX, e.clientY]); fc.setPointerCapture(e.pointerId); });
+fc.addEventListener('pointermove', e => { const o = fingers.get(e.pointerId); if (!o || !fresh) return; const n = [e.clientX, e.clientY], k = fresh.img.width / fc.clientWidth, other = [...fingers].find(([i]) => i !== e.pointerId)?.[1];
+  if (!other) fitChange(1, 0, (n[0] - o[0]) * k, (n[1] - o[1]) * k); else { const a = [o[0] - other[0], o[1] - other[1]], b = [n[0] - other[0], n[1] - other[1]]; fitChange(Math.hypot(...b) / (Math.hypot(...a) || 1), Math.atan2(b[1], b[0]) - Math.atan2(a[1], a[0]), (n[0] - o[0]) * k / 2, (n[1] - o[1]) * k / 2); } fingers.set(e.pointerId, n); });
+for (const n of ['pointerup', 'pointercancel']) fc.addEventListener(n, e => fingers.delete(e.pointerId));
+fc.addEventListener('wheel', e => { e.preventDefault(); fitChange(Math.exp(-Math.sign(e.deltaY) * 0.01), 0, 0, 0); }, { passive: false });
+$('fitIn').onclick = () => fitChange(1.01, 0, 0, 0); $('fitOut').onclick = () => fitChange(1 / 1.01, 0, 0, 0); $('fitL').onclick = () => fitChange(1, -Math.PI / 360, 0, 0); $('fitR').onclick = () => fitChange(1, Math.PI / 360, 0, 0);
+$('fitBest').onclick = () => { fresh.T = fresh.best.T; drawFitting(); }; $('fitOk').onclick = () => finish(); $('fitAgain').onclick = () => $('again').click(); $('refit').onclick = openFit; addEventListener('resize', () => step === 'fit' && drawFitting());
 $('fileShot').onclick = () => $('photoFile').click();
 $('photoFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { camera = null; take(f, true); } };
 
@@ -98,10 +138,18 @@ async function take(blob, own) {
     let img = await createImageBitmap(blob); const k = Math.min(1, 1920 / Math.max(img.width, img.height));
     if (own) { const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) }), g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height); blob = await R.jpg(c, 0.95); img = await createImageBitmap(blob); }
     const r = await analyse(img), now = new Date(), pad = n => String(n).padStart(2, '0'), date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    const json = R.record(r, { visit: visits.length + 1, date, taken_at: now.toISOString(), taken_text: `${date} ${pad(now.getHours())}:${pad(now.getMinutes())}`, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, view: $('view').value, camera });
-    const ch = prev && prev.teeth.length && json.teeth.length ? compare(prev, json) : null; if (ch) { sameNumbers(json, ch.json); json.change = ch.json; }
-    const c = { json, pics: [['Original photo', R.drawOriginal(img)], ['Contour lines', R.drawContours(img, json)], ['Grad-CAM', R.drawCam(img, json, r.cam, r.camSize)]] }; if (ch) c.pics.push([`Change since visit ${prev.visit}`, R.drawChange(img, ch.map)]);
-    c.files = { 'original.jpg': blob, 'contours.jpg': await R.jpg(c.pics[1][1]), 'gradcam.jpg': await R.jpg(c.pics[2][1]) }; if (ch) c.files['change.jpg'] = await R.jpg(c.pics[3][1]);
+    const info = { visit: visits.length + 1, date, taken_at: now.toISOString(), taken_text: `${date} ${pad(now.getHours())}:${pad(now.getMinutes())}`, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, view: $('view').value, camera };
+    fresh = { blob, img, r, info, cur: R.record(r, info) };
+    if (prev && prev.teeth.length && fresh.cur.teeth.length) { const F = fresh; F.fitter = new Fitter(prev, F.cur, fitTeeth(prevRoles)); F.T = F.fitter.auto(); if (F.T) return openFit(); }
+    await finish();
+  } catch (e) { console.error(e); if (link && phoneHere) live(); else go('pair'); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
+}
+async function finish() {
+  try {
+    const { blob, img, r, info, fitter, T, byHand } = fresh, json = R.record(r, info);
+    const ch = fitter && T ? compare(prev, json, T, fitter) : null; if (ch) { ch.json.alignment.fitted = byHand ? 'by hand' : 'automatic'; sameNumbers(json, ch.json); json.change = ch.json; }
+    const c = { json, pics: [['Original photo', R.drawOriginal(img)], ['Contour lines', R.drawContours(img, json)], ['Grad-CAM', R.drawCam(img, json, r.cam, r.camSize)]] }; if (ch) c.pics.push([`Visit ${prev.visit} on the new photo`, R.drawFit(img, prev, prevRoles, T)]); if (ch) c.pics.push([`Change since visit ${prev.visit}`, R.drawChange(img, ch.map)]);
+    c.files = { 'original.jpg': blob, 'contours.jpg': await R.jpg(c.pics[1][1]), 'gradcam.jpg': await R.jpg(c.pics[2][1]) }; if (ch) { c.files['overlay.jpg'] = await R.jpg(c.pics[3][1]); c.files['change.jpg'] = await R.jpg(c.pics[4][1]); }
     cur = c; json.explanation = { text: R.plainText(json), source: 'built-in text' }; show();
   } catch (e) { console.error(e); if (link && phoneHere) live(); else go('pair'); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
 }
@@ -114,11 +162,11 @@ function rows(t, head, data) { t.replaceChildren(); const h = t.createTHead().in
 function legend(items) { const s = el('small'); for (const [n, c] of items) { const i = el('i', null, 'sw'); i.style.background = c; s.append(i, n); } return s; }
 function show() {
   go('report'); const v = cur.json, s = v.summary, c = v.change; $('rTitle').textContent = !s.teeth ? 'No teeth found' : s.sites ? 'Possible caries found' : 'No caries marked'; $('rMeta').textContent = [person, v.view, `Visit ${v.visit}`, v.taken_text].filter(Boolean).join('  ·  ');
-  const w = !s.teeth ? 'No teeth were found. Move closer, use more light and take the photo again.' : c && !c.reliable ? `The two photos line up only ${Math.round(100 * c.tooth_overlap)}%. The comparison is less reliable. Please take the photo again.` : ''; $('rWarn').textContent = w; $('rWarn').hidden = !w;
+  const w = !s.teeth ? 'No teeth were found. Move closer, use more light and take the photo again.' : c && !c.reliable ? `The two photos line up only ${Math.round(100 * c.tooth_overlap)}%. The comparison is less reliable. Press "Change the fit" or take the photo again.` : ''; $('rWarn').textContent = w; $('rWarn').hidden = !w;
   $('nums').replaceChildren(...[[s.teeth, 'teeth seen'], [s.sites, 'possible caries sites'], [s.area_percent + '%', 'of visible tooth surface'], [s.highest_stage === 'none' ? '–' : s.highest_stage, 'highest stage']].map(([b, t]) => { const d = el('div'); d.append(el('b', String(b)), t); return d; }));
-  showSay(); const legends = [null, legend([['Tooth', '#00d6f0'], ...Object.entries(R.COLOR)]), 'Red = areas that pushed the AI most to "caries"', legend(R.CHANGE.slice(1))];
+  showSay(); const legends = [null, legend([['Tooth', '#00d6f0'], ...Object.entries(R.COLOR)]), 'Red = areas that pushed the AI most to "caries"', legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x])), legend(R.CHANGE.slice(1))];
   $('pics').replaceChildren(...cur.pics.map(([t, p], i) => { const f = el('figure'), h = el('figcaption', t); if (legends[i]) h.append(typeof legends[i] === 'string' ? el('small', legends[i]) : legends[i]); p.onclick = () => f.classList.toggle('big'); f.append(p, h); return f; }));
-  $('changeBox').hidden = !c; if (c) { $('chTitle').textContent = `Change since visit ${c.from_visit}`; rows($('chTab'), ['Tooth', 'Before', 'Now', 'Change', 'Stage', 'Result'], c.teeth.filter(t => t.before_sites || t.now_sites).map(t => [t.now, t.before_percent + '%', t.now_percent + '%', (t.change_points > 0 ? '+' : '') + t.change_points + ' points', t.before_stage === t.now_stage ? t.now_stage : `${t.before_stage} → ${t.now_stage}`, t.result]));
+  $('refit').hidden = !c; $('changeBox').hidden = !c; if (c) { $('chTitle').textContent = `Change since visit ${c.from_visit}`; rows($('chTab'), ['Tooth', 'Before', 'Now', 'Change', 'Stage', 'Result'], c.teeth.filter(t => t.before_sites || t.now_sites).map(t => [t.now, t.before_percent + '%', t.now_percent + '%', (t.change_points > 0 ? '+' : '') + t.change_points + ' points', t.before_stage === t.now_stage ? t.now_stage : `${t.before_stage} → ${t.now_stage}`, t.result]));
     $('chNote').textContent = `Photos line up ${Math.round(100 * c.tooth_overlap)}%. Changes up to ${c.limit_points} points can be measurement error, so they are not counted.` + (c.not_matched.now.length + c.not_matched.before.length ? ` Teeth that are not in both photos are left out (${c.not_matched.now.length} new, ${c.not_matched.before.length} earlier).` : ''); }
   rows($('sites'), R.SITE_HEAD, R.siteRows(v));
   $('toPhone').hidden = !(link?.open && phoneHere); $('again').hidden = false;

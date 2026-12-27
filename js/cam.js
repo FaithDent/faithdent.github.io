@@ -1,6 +1,6 @@
 // Second device: camera only. All buttons are on the first device.
-import { Link } from './link.js?v=4';
-import { place } from './geometry.js?v=4';
+import { Link } from './link.js?v=5';
+import { place } from './geometry.js?v=5';
 const $ = id => document.getElementById(id), video = $('video'), say = t => $('text').textContent = t, sleep = ms => new Promise(r => setTimeout(r, ms));
 const [room, key] = location.hash.slice(1).split('.');
 let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;
@@ -106,7 +106,7 @@ else {
     try { say('Sending the photo…'); await link.send({ t: 'photo', camera: { width: best.width, height: best.height, zoom: digital > 1 ? +digital.toFixed(2) : z.zoom ?? null, digital_zoom: digital > 1, light: !!want.torch, turned_degrees: rot, exposure_compensation: z.exposureCompensation ?? null, sharpness: +bs.toFixed(1) } }, b); say('Done. Look at the first device.'); } catch { say('Sending failed. Press Capture again.'); }
   }
   function drawGhost(ok) { const c = $('over'), g = c.getContext('2d'), d = devicePixelRatio || 1, w = c.width = c.clientWidth * d, h = c.height = c.clientHeight * d; if (!ghost || !video.videoWidth) return;
-    const o = part().full, f = place(o.w, o.h, w, h), p = place(ghost.W, ghost.H, o.w, o.h); g.lineWidth = 2 * d; g.strokeStyle = ok ? '#20c554' : '#fff';
-    for (const q of ghost.teeth) { g.beginPath(); for (const [x, y] of q) g.lineTo(f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)); g.closePath(); g.stroke(); } }
+    const o = part().full, f = place(o.w, o.h, w, h), p = place(ghost.W, ghost.H, o.w, o.h); const C = { sick: '#ff3b30', next: '#2f8cff', ok: '#34c759' };
+    ghost.teeth.forEach((q, i) => { const k = ghost.roles?.[i] || 'ok'; g.beginPath(); for (const [x, y] of q) g.lineTo(f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)); g.closePath(); g.lineWidth = (k === 'ok' ? 1.2 : 2.4) * d; g.strokeStyle = C[k]; g.stroke(); }); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && mode === 'live' && (!track || track.readyState === 'ended' || track.muted)) openCam(); });
 }
