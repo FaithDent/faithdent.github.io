@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css"><link rel="icon" href="data:,"></head><body>
+<header><b>FaithLab tooth check</b><span id="link" role="status"></span></header>
+<main>
+<section data-step="start" class="card col">
+  <h1>Check your teeth with two devices</h1>
+  <p>This screen shows the picture and has all the buttons. Your phone is the camera.</p>
+  <label class="f">Name or ID (optional, stays in your file)<input type="text" id="person" maxlength="60" autocomplete="off"></label>
+  <label class="f">Which teeth<select id="view"><option>Front teeth</option><option>Upper teeth</option><option>Lower teeth</option><option>Right side</option><option>Left side</option></select></label>
+  <button class="main" id="first">First visit</button>
+  <button id="second">I have a file from an earlier visit</button>
+  <span class="note">Screening aid, not a diagnosis. The photo is analysed on this device and is never uploaded to a website.</span>
+</section>
+<section data-step="zip" class="card col" hidden>
+  <h1>Open your earlier file</h1>
+  <p>Choose the ZIP file that you saved last time.</p>
+  <button class="main" id="zipHere">Choose the ZIP on this device</button>
+  <button id="zipPhone">The ZIP is on my phone</button>
+  <input type="file" id="zipFile" accept=".zip,application/zip" hidden>
+  <button class="link" data-back>Back</button>
+</section>
+<section data-step="pair" class="card col" hidden>
+  <h1>Scan with your phone</h1>
+  <p id="pairText">Open the camera of your phone and point it at this code. Then allow the camera.</p>
+  <div id="qr"></div>
+  <button class="link" id="copy">Copy the link instead</button>
+  <button class="link" id="fileShot">No second device? Choose a photo</button>
+  <input type="file" id="photoFile" accept="image/*" hidden>
+  <button class="link" data-back>Back</button>
+</section>
+<section data-step="live" hidden>
+  <div id="stage"><video id="video" autoplay playsinline muted></video><img id="still" alt="" hidden><canvas id="over"></canvas><div id="hint" role="status"></div></div>
+  <div id="keys">
+    <div class="grp" id="gZoom"><span>Zoom</span><button id="zOut" aria-label="Zoom out">−</button><b id="zVal">1.0×</b><button id="zIn" aria-label="Zoom in">+</button></div>
+    <button id="focus">Focus<kbd>F</kbd></button>
+    <button id="light">Light<kbd>L</kbd></button>
+    <label class="grp" id="gGlare"><span>Less shine</span><input type="range" id="glare" min="1" max="7" value="1" step="1"><b id="glVal">1</b></label>
+    <button id="flip">Turn camera</button>
+    <button class="main" id="shot">Capture<kbd>Space</kbd></button>
+  </div>
+  <p class="note" id="tapNote" style="text-align:center">Click on the picture to focus there.</p>
+</section>
+<section data-step="work" class="card" hidden style="text-align:center"><div class="spin"></div><h1>Analysing the photo</h1><p id="workText"></p></section>
+<section data-step="report" hidden>
+  <h1 id="rTitle"></h1><p id="rMeta"></p>
+  <div id="rWarn" class="warn" hidden></div>
+  <div class="nums" id="nums"></div>
+  <blockquote id="say"></blockquote><p class="note" id="sayBy"></p>
+  <div class="row" style="margin:14px 0 22px"><button class="main" id="save">Save ZIP</button><button id="toPhone">Send ZIP to the phone</button><button id="again">Take the photo again</button><button id="fresh">New check</button></div>
+  <div class="pics" id="pics"></div>
+  <div id="changeBox" hidden><h2 id="chTitle"></h2><div class="tab"><table id="chTab"></table></div><p class="note" id="chNote"></p></div>
+  <h2>Possible caries sites</h2><div class="tab"><table id="sites"></table></div>
+  <p class="note">Screening aid, not a diagnosis. Stages are estimates of the AI model. Keep your ZIP file: you need it for the next visit.</p>
+</section>
+<div id="err" class="warn" role="alert" hidden></div>
+</main>
+<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js"></script>
+</body></html>
