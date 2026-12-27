@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css?v=3"><link rel="icon" href="data:,"></head><body>
+<title>FaithLab tooth check</title><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css?v=4"><link rel="icon" href="data:,"></head><body>
 <header><b>FaithLab tooth check</b><span id="link" role="status"></span></header>
 <main>
 <section data-step="start" class="card col">
@@ -36,6 +36,7 @@
     <button id="focus">Auto focus<kbd>F</kbd></button>
     <button id="light"><span id="lightText">Light</span><kbd>L</kbd></button>
     <label class="grp" id="gGlare"><span>Less shine</span><input type="range" id="glare" min="1" max="7" value="1" step="1"><b id="glVal">1</b></label>
+    <label class="grp" id="gMirror"><input type="checkbox" id="mirror"><b>Flip view</b><kbd>M</kbd></label>
     <button id="rotate">Rotate picture<kbd>R</kbd></button>
     <button id="flip">Front / back camera</button>
     <button class="main" id="shot">Capture<kbd>Space</kbd></button>
@@ -56,5 +57,5 @@
 </section>
 <div id="err" class="warn" role="alert" hidden></div>
 </main>
-<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js?v=3"></script>
+<script src="vendor/mqtt.min.js"></script><script src="vendor/jszip.min.js"></script><script src="vendor/qrcode.js"></script><script type="module" src="js/host.js?v=4"></script>
 </body></html>
