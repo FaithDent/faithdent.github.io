@@ -1,6 +1,6 @@
 // Second device: camera only. All buttons are on the first device.
-import { Link } from './link.js?v=13';
-import { place } from './geometry.js?v=13';
+import { Link } from './link.js?v=14';
+import { place } from './geometry.js?v=14';
 const $ = id => document.getElementById(id), video = $('video'), say = t => $('text').textContent = t, sleep = ms => new Promise(r => setTimeout(r, ms));
 const [room, key] = location.hash.slice(1).split('.');
 let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;

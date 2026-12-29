@@ -1,6 +1,6 @@
 // Pictures, text and ZIP of the report.
-import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse } from './geometry.js?v=13';
-import { makeXlsx, dataSheets } from './xlsx.js?v=13';
+import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse } from './geometry.js?v=14';
+import { makeXlsx, dataSheets } from './xlsx.js?v=14';
 export const STAGES = ['Initial', 'Moderate', 'Advanced'], COLOR = { Initial: '#3cc83c', Moderate: '#ffa500', Advanced: '#e62828' };
 export const CHANGE = [null, ['New', '#eb4034'], ['Still there', '#f0b020'], ['No longer seen', '#38be78']];
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
