@@ -1,35 +1,44 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=10';
-import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=10';
-import * as R from './report.js?v=10';
-import { SURVEY_URL } from './config.js?v=10';
+import { Link, newRoom } from './link.js?v=13';
+import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=13';
+import * as R from './report.js?v=13';
+import { SURVEY_URL } from './config.js?v=13';
+import './models.js?v=13';
 document.querySelectorAll('.survey').forEach(a => { a.hidden = !SURVEY_URL; if (SURVEY_URL) a.href = SURVEY_URL; });
-const $ = id => document.getElementById(id), THR = 0.45, MATCH_OK = 0.5;
+const $ = id => document.getElementById(id), MATCH_OK = 0.5;
 let step = 'start', link, prev = null, prevImg = null, lightAsked = false, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
-function go(s) { step = s; document.querySelectorAll('[data-step]').forEach(e => e.hidden = e.dataset.step !== s); $('err').hidden = true; scrollTo(0, 0); }
+function go(s) { step = s; document.querySelectorAll('[data-step]').forEach(e => e.hidden = e.dataset.step !== s); $('err').hidden = true; $('model').disabled = s === 'work' || s === 'fit' || (!!prev && s !== 'start'); scrollTo(0, 0); }
 function fail(t) { $('err').textContent = t; $('err').hidden = false; $('err').scrollIntoView({ block: 'nearest' }); }
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=10'); worker.onmessage = ({ data: d }) => { if ('ready' in d) { if (!d.ready) console.error(d.error); return; } const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=13'); worker.onmessage = ({ data: d }) => { const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const ai = (m, move = []) => new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, ...m }, move); });
-const findTeeth = async img => { const copy = await createImageBitmap(img); return ai({ stage: 'teeth', image: copy }, [copy]); }, findCaries = () => ai({ stage: 'caries', thr: THR }); // caries: on the photo of the last findTeeth
+const findTeeth = async img => { const copy = await createImageBitmap(img); return ai({ stage: 'teeth', image: copy }, [copy]); }, findCaries = () => ai({ stage: 'caries', model: $('model').value }); // caries: on the photo of the last findTeeth
+
+// ---- menu "AI model": a model can be chosen only when its files are in the folder models/ ----
+const MODELS = globalThis.CARIES_MODELS, modelOf = v => MODELS[v?.model?.caries_id] ? v.model.caries_id : 'mnv3', short = id => MODELS[id].label;
+const here = n => fetch(`models/${n}.onnx`, { method: 'HEAD' }).then(r => r.ok, () => false), warm = () => ai({ stage: 'load', model: $('model').value }).catch(e => console.error(e));
+$('model').append(...Object.entries(MODELS).map(([id, m]) => { const o = el('option', m.label); o.value = id; o.disabled = id !== 'mnv3'; return o; }));
+$('model').onchange = () => { try { localStorage.setItem('model', $('model').value); } catch {} if (step === 'report' && fresh && !prev) { fresh.r = null; finish(); } else warm(); }; // on the report: the same photo again with the other model
+const modelsReady = Promise.all(Object.entries(MODELS).map(async ([id, m]) => { const ok = id === 'mnv3' || (await Promise.all([m.file, m.stage].filter(Boolean).map(here))).every(Boolean), o = $('model').querySelector(`[value=${id}]`); o.disabled = !ok; if (!ok) o.title = 'Not added yet'; }))
+  .then(() => { let id; try { id = localStorage.getItem('model'); } catch {} if (id && MODELS[id] && !$('model').querySelector(`[value=${id}]`).disabled && step === 'start') $('model').value = id; warm(); });
 
 // ---- start ----
 $('first').onclick = () => { reset(); person = $('person').value.trim(); pair(); };
 $('second').onclick = () => { reset(); person = $('person').value.trim(); go('zip'); };
-const showGuide = () => import('./guide.js?v=10').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
+const showGuide = () => import('./guide.js?v=13').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { reset(); go('start'); });
 $('zipHere').onclick = () => $('zipFile').click();
 $('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openZip(f); };
 $('zipPhone').onclick = () => { wantZip = true; pair(); };
 function reset() { clearInterval(timer); link?.end(); link = null; prev = guide = cur = frameImg = camera = fresh = prevImg = null; lightAsked = false; unfreeze(); visits = []; wantZip = phoneHere = busy = false; caps = {}; $('link').textContent = ''; $('video').srcObject = null; $('still').hidden = true; }
 async function openZip(blob) {
-  try { const z = await R.readZip(blob), v = z.visits.at(-1), img = await createImageBitmap(v.files['original.jpg']); visits = z.visits; prev = v.json; prevImg = img; prevRoles = roles(prev); person ||= z.person; $('person').value = person; if ([...$('view').options].some(o => o.value === prev.view)) $('view').value = prev.view; guide = prev.teeth.length ? new Guide(img, prev) : null; wantZip = false; }
+  try { const z = await R.readZip(blob), v = z.visits.at(-1), img = await createImageBitmap(v.files['original.jpg']); visits = z.visits; prev = v.json; prevImg = img; prevRoles = roles(prev); person ||= z.person; $('person').value = person; if ([...$('view').options].some(o => o.value === prev.view)) $('view').value = prev.view; guide = prev.teeth.length ? new Guide(img, prev) : null; wantZip = false; await modelsReady; const same = modelOf(prev); if ($('model').value !== same && !$('model').querySelector(`[value=${same}]`).disabled) { $('model').value = same; warm(); } } // both visits with the same model
   catch (e) { fail(e.message); return; }
   $('err').hidden = true; if (link && phoneHere) live(); else if (link) $('pairText').textContent = pairHelp(); else pair();
 }
@@ -154,13 +163,13 @@ async function finish() {
     if (!fresh.r) { go('work'); if (prev) { $('workTitle').textContent = 'Comparing the two visits'; $('workText').textContent = 'The AI looks for caries in the new photo and compares it with the earlier visit.'; } fresh.r = await findCaries(); }
     const { blob, img, r, info, fitter, T, byHand } = fresh, json = R.record(r, info);
     const ch = fitter && T ? compare(prev, json, T, fitter) : null; if (ch) { ch.json.alignment.fitted = byHand ? 'by hand' : 'automatic'; sameNumbers(json, ch.json); json.change = ch.json; }
-    const teethKey = legend([['Tooth', '#00d6f0'], ...Object.entries(R.COLOR)]), camKey = el('small', 'Red = areas that pushed the AI most to "caries"'), lines = R.drawContours(img, json), cam = R.drawCam(img, json, r.cam, r.camSize), c = { json, pair: [], pics: [] };
-    c.files = { 'original.jpg': blob, 'contours.jpg': await R.jpg(lines), 'gradcam.jpg': await R.jpg(cam) };
-    if (!ch) c.pics = [['Original photo', R.drawOriginal(img)], ['Contour lines', lines, teethKey], ['Grad-CAM', cam, camKey]];
+    const teethKey = legend([['Tooth', '#00d6f0'], ...Object.entries(R.COLOR)]), isCam = r.camKind !== 'probability', camName = isCam ? 'Grad-CAM' : 'Caries probability', camFile = isCam ? 'gradcam.jpg' : 'probability.jpg', camKey = el('small', isCam ? 'Red = areas that pushed the AI most to "caries"' : 'Red = the AI is most sure of caries here'), lines = R.drawContours(img, json), cam = R.drawCam(img, json, r.cam, r.camSize), c = { json, pair: [], pics: [] };
+    c.files = { 'original.jpg': blob, 'contours.jpg': await R.jpg(lines), [camFile]: await R.jpg(cam) };
+    if (!ch) c.pics = [['Original photo', R.drawOriginal(img)], ['Contour lines', lines, teethKey], [camName, cam, camKey]];
     else { const old = R.mapVisit(prev, T, img.width, img.height), before = R.drawContours(R.warp(prevImg, T, img.width, img.height), old), map = R.drawChange(img, ch.map), fit = R.drawFit(img, prev, prevRoles, T); c.old = old;
       c.pair = [[`Before: visit ${prev.visit}, ${prev.date}`, before, legend(Object.entries(R.COLOR))], [`Now: visit ${info.visit}, ${info.date}`, lines, legend(Object.entries(R.COLOR))]];
-      c.pics = [['What changed', map, legend(R.CHANGE.slice(1))], [`Alignment ${Math.round(100 * ch.json.tooth_overlap)}%`, fit, el('small', `Tooth lines of visit ${prev.visit} on the new photo`)], ['Grad-CAM now', cam, camKey], [`Original photo, visit ${prev.visit}`, R.drawOriginal(prevImg)], [`Original photo, visit ${info.visit}`, R.drawOriginal(img)]];
-      const oldCam = visits.at(-1).files['gradcam.jpg']; if (oldCam) c.pics.splice(2, 0, ['Grad-CAM before', R.drawOriginal(await createImageBitmap(oldCam)), camKey.cloneNode(true)]);
+      c.pics = [['What changed', map, legend(R.CHANGE.slice(1))], [`Alignment ${Math.round(100 * ch.json.tooth_overlap)}%`, fit, el('small', `Tooth lines of visit ${prev.visit} on the new photo`)], [camName + ' now', cam, camKey], [`Original photo, visit ${prev.visit}`, R.drawOriginal(prevImg)], [`Original photo, visit ${info.visit}`, R.drawOriginal(img)]];
+      const oldCam = visits.at(-1).files[camFile]; if (oldCam) c.pics.splice(2, 0, [camName + ' before', R.drawOriginal(await createImageBitmap(oldCam)), camKey.cloneNode(true)]);
       Object.assign(c.files, { 'overlay.jpg': await R.jpg(fit), 'change.jpg': await R.jpg(map), 'earlier_aligned.jpg': await R.jpg(before) }); }
     cur = c; json.explanation = { text: R.plainText(json), source: 'built-in text' }; show();
   } catch (e) { console.error(e); if (link && phoneHere) live(); else go('pair'); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
@@ -174,8 +183,8 @@ function rows(t, head, data) { t.replaceChildren(); const h = t.createTHead().in
 function legend(items) { const s = el('small'); for (const [n, c] of items) { const i = el('i', null, 'sw'); i.style.background = c; s.append(i, n); } return s; }
 function show() {
   go('report'); const v = cur.json, s = v.summary, c = v.change, bad = c && c.tooth_overlap < MIN_OVERLAP, more = c ? c.teeth.filter(t => t.result === 'more').map(t => t.now) : [], small = c ? c.teeth.filter(t => t.result === 'new small area').map(t => t.now) : [];
-  $('rTitle').textContent = !s.teeth ? 'No teeth found' : bad ? 'The two photos cannot be compared' : more.length ? `Possible progression on ${more.join(', ')}` : c ? `No clear progression since visit ${c.from_visit}` + (c.teeth.some(t => t.result === 'cannot compare' && (t.before_sites || t.now_sites)) ? ' on the teeth that could be compared' : '') + (small.length ? `, but a new small area on ${small.join(', ')}` : '') : s.sites ? 'Possible caries found' : 'No caries marked'; $('rMeta').textContent = [person, v.view, `Visit ${v.visit}`, v.taken_text].filter(Boolean).join('  ·  ');
-  const w = !s.teeth ? 'No teeth were found. Move closer, use the light and take the photo again.' : prev && !c ? `No comparison with visit ${prev.visit}: the teeth could not be matched. Please take the photo again.` : c && !c.reliable ? `The alignment is only ${Math.round(100 * c.tooth_overlap)}%. ${bad ? 'These are probably other teeth. Please take the photo again.' : 'The comparison is less reliable. You can correct the alignment or take the photo again.'}` : ''; $('rWarn').textContent = w; $('rWarn').hidden = !w;
+  $('rTitle').textContent = !s.teeth ? 'No teeth found' : bad ? 'The two photos cannot be compared' : more.length ? `Possible progression on ${more.join(', ')}` : c ? `No clear progression since visit ${c.from_visit}` + (c.teeth.some(t => t.result === 'cannot compare' && (t.before_sites || t.now_sites)) ? ' on the teeth that could be compared' : '') + (small.length ? `, but a new small area on ${small.join(', ')}` : '') : s.sites ? 'Possible caries found' : 'No caries marked'; $('rMeta').textContent = [person, v.view, `Visit ${v.visit}`, v.taken_text, `AI model: ${short(modelOf(v))}`].filter(Boolean).join('  ·  ');
+  const w = !s.teeth ? 'No teeth were found. Move closer, use the light and take the photo again.' : prev && !c ? `No comparison with visit ${prev.visit}: the teeth could not be matched. Please take the photo again.` : c && !c.reliable ? `The alignment is only ${Math.round(100 * c.tooth_overlap)}%. ${bad ? 'These are probably other teeth. Please take the photo again.' : 'The comparison is less reliable. You can correct the alignment or take the photo again.'}` : ''; const mix = c && modelOf(prev) !== modelOf(v) ? `The two visits used different AI models (${short(modelOf(prev))} and ${short(modelOf(v))}). A part of the change can come from the model.` : '', all = [w, mix].filter(Boolean).join(' '); $('rWarn').textContent = all; $('rWarn').hidden = !all;
   const q = c?.same_teeth, arrow = (a, b, u = '') => a === b ? a + u : `${a}${u} → ${b}${u}`;
   $('nums').replaceChildren(...(c ? [[Math.round(100 * c.tooth_overlap) + '%', 'alignment'], [q.teeth, 'teeth compared'], [arrow(q.before_sites, q.now_sites), 'caries sites on these teeth'], [arrow(q.before_percent, q.now_percent, '%'), 'of their surface']] : [[s.teeth, 'teeth seen'], [s.sites, 'possible caries sites'], [s.area_percent + '%', 'of visible tooth surface'], [s.highest_stage === 'none' ? '–' : s.highest_stage, 'highest stage']]).map(([b, t]) => { const d = el('div'); d.append(el('b', String(b)), t); return d; }));
   showSay(); const card = ([t, p, key]) => { const f = el('figure'), h = el('figcaption', t); if (key) h.append(key); p.onclick = () => f.classList.toggle('big'); f.append(p, h); return f; };

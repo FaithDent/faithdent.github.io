@@ -1,6 +1,6 @@
 // The guide: nine short drawn scenes that play one after another, and a picture of every step.
 // Each scene is drawn from the time t alone, so it can be paused, repeated and used as a still picture.
-import { SURVEY_URL } from './config.js?v=10';
+import { SURVEY_URL } from './config.js?v=13';
 
 const SKIN = '#f1c5a3', SHADE = '#e2ad88', HAIR = '#2e2a3b', SHIRT = '#f3a83b', SHIRT2 = '#dd9128', TEAL = '#007b8c', VIOLET = '#6d3fd1', DARK = '#1b2430', GUM = '#ec969d', LIP = '#d77a74', INK = '#192028', DESK = '#c8d7dd', DESK2 = '#aebfc7';
 const f = n => +n.toFixed(2), ease = x => x * x * (3 - 2 * x);

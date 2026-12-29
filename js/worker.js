@@ -1,22 +1,25 @@
-// Runs once per photo: teeth (YOLO26n-seg) -> black background -> caries + stage (U-Net MobileNetV3-Small) + Grad-CAM.
-importScripts('../vendor/ort.min.js');
+// Runs once per photo: teeth (YOLO26n-seg) -> black background -> caries + stage (the model chosen in the menu, see models.js).
+importScripts('../vendor/ort.min.js', 'models.js?v=13');
 const N = 640, M = N * N, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 const MIN_TOOTH = 133, MIN_SITE = 10; // px on the 640 grid = 400 and 30 px on the phone app's 960 x 1280 photo
 ort.env.wasm.wasmPaths = new URL('../vendor/', location.href).href;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
-let models;
-const load = () => models ||= Promise.all(['yolo_teeth', 'lesion_cam'].map(n => ort.InferenceSession.create(new URL(`../models/${n}.onnx`, location.href).href, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })));
-load().then(() => postMessage({ ready: true }), e => { models = null; postMessage({ ready: false, error: String(e) }); });
+const nets = new Map(); // file name -> network (loaded once)
+const net = n => { if (!nets.has(n)) nets.set(n, ort.InferenceSession.create(new URL(`../models/${n}.onnx`, location.href).href, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }).catch(e => { nets.delete(n); throw e; })); return nets.get(n); };
+async function choose(id) { const m = CARIES_MODELS[id] || CARIES_MODELS.mnv3, want = ['yolo_teeth', m.file, m.stage].filter(Boolean);
+  for (const [n, s] of [...nets]) if (!want.includes(n)) { nets.delete(n); s.then(x => x.release?.()).catch(() => {}); } // free the memory of the model that is not used
+  return Promise.all(want.map(net)); }
 onmessage = async e => {
-  try { if (e.data.stage === 'teeth') { last = await findTeeth(e.data.image); return postMessage({ id: e.data.id, r: last.show }); }
-    const r = await caries(last, e.data.thr); postMessage({ id: e.data.id, r }, [r.cam.buffer]); }
+  try { if (e.data.stage === 'load') { await choose(e.data.model); return postMessage({ id: e.data.id, r: true }); }
+    if (e.data.stage === 'teeth') { last = await findTeeth(e.data.image); return postMessage({ id: e.data.id, r: last.show }); }
+    const r = await caries(last, e.data.model); postMessage({ id: e.data.id, r }, [r.cam.buffer]); }
   catch (x) { console.error(x); postMessage({ id: e.data.id, error: String(x?.message || x) }); }
 };
 
 let last; // the photo of the teeth step, for the caries step
 const canvasPixels = draw => { const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; draw(g); return g.getImageData(0, 0, N, N).data; };
 async function findTeeth(img) {
-  const [yolo] = await load(), W = img.width, H = img.height, t0 = performance.now();
+  const yolo = await net('yolo_teeth'), W = img.width, H = img.height, t0 = performance.now();
   // 1. Teeth, on the photo fitted into 640 x 640
   const r = Math.min(N / H, N / W), nw = Math.round(W * r), nh = Math.round(H * r), top = Math.round((N - nh) / 2 - 0.1), left = Math.round((N - nw) / 2 - 0.1);
   const d1 = canvasPixels(g => { g.fillStyle = 'rgb(114,114,114)'; g.fillRect(0, 0, N, N); g.drawImage(img, left, top, nw, nh); }), x1 = new Float32Array(3 * M);
@@ -45,22 +48,37 @@ async function findTeeth(img) {
   });
   const ms = Math.round(performance.now() - t0); return { img, tid, W, H, ms, show: { W, H, teeth, ms } };
 }
-async function caries({ img, tid, W, H, ms, show }, thr) {
-  // 2. Caries, stage and Grad-CAM, on the teeth only
-  const [, net] = await load(), t0 = performance.now(), d2 = canvasPixels(g => g.drawImage(img, 0, 0, N, N)), x2 = new Float32Array(3 * M), te = new Float32Array(M);
+async function caries({ img, tid, W, H, ms, show }, id) {
+  // 2. Caries and stage, on the teeth only
+  const m = CARIES_MODELS[id] || CARIES_MODELS.mnv3, thr = m.thr, [, seg, stager] = await choose(id), t0 = performance.now(), d2 = canvasPixels(g => g.drawImage(img, 0, 0, N, N)), x2 = new Float32Array(3 * M), te = new Float32Array(M);
   for (let i = 0; i < M; i++) { const t = tid[i] >= 0; te[i] = t ? 1 : 0; for (let c = 0; c < 3; c++) x2[c * M + i] = ((t ? d2[i * 4 + c] : 0) / 255 - MEAN[c]) / STD[c]; }
-  const u = await net.run({ input: new ort.Tensor('float32', x2, [1, 3, N, N]), teeth: new ort.Tensor('float32', te, [1, 1, N, N]), thr: new ort.Tensor('float32', [thr], []) });
+  const input = new ort.Tensor('float32', x2, [1, 3, N, N]), u = await seg.run(m.cam ? { input, teeth: new ort.Tensor('float32', te, [1, 1, N, N]), thr: new ort.Tensor('float32', [thr], []) } : { input });
   const pl = u.p_lesion.data, ps = u.p_stage.data;
   // 3. Every tooth and its caries sites; one stage per site (highest mean probability)
-  const teeth = show.teeth.map(t => { const k = t.k;
-    const sites = blobs(i => tid[i] === k && pl[i] >= thr).filter(p => p.length >= MIN_SITE).map(p => {
+  const teeth = [];
+  for (const t of show.teeth) { const k = t.k, sites = [];
+    for (const p of blobs(i => tid[i] === k && pl[i] >= thr).filter(p => p.length >= MIN_SITE)) {
       const s = [0, 0, 0]; let lp = 0; for (const i of p) { lp += pl[i]; for (let c = 0; c < 3; c++) s[c] += ps[c * M + i]; }
-      const q = s.map(v => v / p.length), g = q.indexOf(Math.max(...q)); return { stage: g + 1, prob: q, conf: lp / p.length, px: p.length, outline: outline(p) };
-    }).sort((a, b) => b.px - a.px);
-    return { ...t, sites };
-  });
+      const q = stager ? await stageOf(stager, p, x2) : s.map(v => v / p.length), g = q.indexOf(Math.max(...q)); sites.push({ stage: g + 1, prob: q, conf: lp / p.length, px: p.length, outline: outline(p) });
+    }
+    teeth.push({ ...t, sites: sites.sort((a, b) => b.px - a.px) });
+  }
+  const done = { W, H, thr, teeth, model: { id: CARIES_MODELS[id] ? id : 'mnv3', name: m.name } };
+  if (!m.cam) { // no Grad-CAM in this model: the caries probability itself, 160 x 160
+    const S = 160, cam = new Float32Array(S * S); for (let i = 0; i < M; i++) if (te[i]) cam[((i / N / 4) | 0) * S + ((i % N) >> 2)] += pl[i] / 16;
+    return { ...done, cam, camSize: S, camKind: 'probability', ms: ms + Math.round(performance.now() - t0) }; }
   const cam = Float32Array.from(u.cam.data), mx = cam.reduce((a, b) => Math.max(a, b), 0) || 1; for (let i = 0; i < cam.length; i++) cam[i] /= mx;
-  return { W, H, thr, teeth, cam, camSize: u.cam.dims[3], camOnSites: u.n_lesion.data[0] > 0, ms: ms + Math.round(performance.now() - t0) };
+  return { ...done, cam, camSize: u.cam.dims[3], camKind: 'gradcam', camOnSites: u.n_lesion.data[0] > 0, ms: ms + Math.round(performance.now() - t0) };
+}
+// Stage model: a square around one caries site (at least 100 px wide), 288 x 288; the fourth channel shows where the site is. Same steps as in the training.
+async function stageOf(net, p, x2) {
+  const Z = 288, ZZ = Z * Z, on = new Uint8Array(M), black = MEAN.map((v, c) => -v / STD[c]), t = new Float32Array(4 * ZZ); let x0 = N, x1 = 0, y0 = N, y1 = 0;
+  for (const i of p) { on[i] = 1; const x = i % N, y = (i / N) | 0; if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; if (y >= y1) y1 = y + 1; }
+  const s = Math.max(2 * Math.max(y1 - y0, x1 - x0), 100), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, inside = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+  for (let v = 0; v < Z; v++) for (let u = 0; u < Z; u++) { const o = v * Z + u, x = (u - Z / 2) * s / Z + cx, y = (v - Z / 2) * s / Z + cy, a = Math.floor(x), b = Math.floor(y), f = x - a, g = y - b, X = Math.round(x), Y = Math.round(y);
+    for (let c = 0; c < 3; c++) { const px = (X, Y) => inside(X, Y) ? x2[c * M + Y * N + X] : black[c]; t[c * ZZ + o] = (px(a, b) * (1 - f) + px(a + 1, b) * f) * (1 - g) + (px(a, b + 1) * (1 - f) + px(a + 1, b + 1) * f) * g; }
+    t[3 * ZZ + o] = inside(X, Y) && on[Y * N + X] ? 1 : -1; }
+  const r = await net.run({ [net.inputNames[0]]: new ort.Tensor('float32', t, [1, 4, Z, Z]) }); return [...r[net.outputNames[0]].data];
 }
 function bilin(m, S, x, y) { x = Math.max(0, Math.min(S - 1, x)); y = Math.max(0, Math.min(S - 1, y)); const a = x | 0, b = y | 0, c = Math.min(S - 1, a + 1), d = Math.min(S - 1, b + 1), f = x - a, g = y - b;
   return (m[b * S + a] * (1 - f) + m[b * S + c] * f) * (1 - g) + (m[d * S + a] * (1 - f) + m[d * S + c] * f) * g; }

@@ -1,6 +1,6 @@
 // Pictures, text and ZIP of the report.
-import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse } from './geometry.js?v=10';
-import { makeXlsx, dataSheets } from './xlsx.js?v=10';
+import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse } from './geometry.js?v=13';
+import { makeXlsx, dataSheets } from './xlsx.js?v=13';
 export const STAGES = ['Initial', 'Moderate', 'Advanced'], COLOR = { Initial: '#3cc83c', Moderate: '#ffa500', Advanced: '#e62828' };
 export const CHANGE = [null, ['New', '#eb4034'], ['Still there', '#f0b020'], ['No longer seen', '#38be78']];
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
@@ -15,8 +15,8 @@ export function record(r, info) {
   const all = teeth.flatMap(t => t.sites), T = teeth.reduce((s, t) => s + t.tooth_px, 0), L = teeth.reduce((s, t) => s + t.lesion_px, 0);
   return { ...info, W: r.W, H: r.H, summary: { teeth: teeth.length, affected_teeth: teeth.filter(t => t.sites.length).length, sites: all.length, area_percent: T ? +(100 * L / T).toFixed(1) : 0,
       sites_by_stage: Object.fromEntries(STAGES.map(n => [n, all.filter(s => s.stage === n).length])), highest_stage: all.length ? STAGES[Math.max(...all.map(s => s.stage_number)) - 1] : 'none' },
-    grad_cam: { target: r.camOnSites ? 'caries score, summed over the pixels marked as caries' : 'caries score, summed over all tooth pixels (nothing was marked)', layer: 'decoder block 2 (80 x 80)', shown: 'on teeth only' },
-    model: { teeth: 'YOLO26n-seg', caries: 'U-Net MobileNetV3-Small (distilled), ADA CCS stages', caries_threshold: r.thr, tooth_threshold: 0.25, grid: '640 x 640; px counts are on this grid', smallest_site_px: 10, time_ms: r.ms }, teeth };
+    grad_cam: r.camKind === 'probability' ? null : { target: r.camOnSites ? 'caries score, summed over the pixels marked as caries' : 'caries score, summed over all tooth pixels (nothing was marked)', layer: 'decoder block 2 (80 x 80)', shown: 'on teeth only' },
+    model: { teeth: 'YOLO26n-seg', caries_id: r.model?.id, caries: (r.model?.name || '') + ', ADA CCS stages', caries_threshold: r.thr, tooth_threshold: 0.25, grid: '640 x 640; px counts are on this grid', smallest_site_px: 10, time_ms: r.ms }, teeth };
 }
 
 export function drawOriginal(img) { const c = canvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0); return c; }
@@ -114,7 +114,7 @@ export async function readZip(blob) {
   if (j.format !== 'faithlab-web' || !Array.isArray(j.visits) || !j.visits.length || j.visits.length > 50) bad('This ZIP is not from this website.');
   const visits = [];
   for (const [i, v] of j.visits.entries()) { if (!(v.W > 0 && v.H > 0) || !Array.isArray(v.teeth) || !v.teeth.every(t => outline(t.outline) && /^T\d+$/.test(t.tooth) && Number.isFinite(t.area_percent) && Array.isArray(t.sites) && t.sites.every(s => outline(s.outline) && STAGES.includes(s.stage))) || v.visit !== i + 1) bad(`Visit ${i + 1} in this ZIP is damaged.`);
-    const files = {}; for (const n of ['original.jpg', 'contours.jpg', 'gradcam.jpg', 'overlay.jpg', 'change.jpg', 'earlier_aligned.jpg', 'report.jpg']) { const e = z.file(`visit_${v.visit}/${n}`); if (e) files[n] = new Blob([await e.async('arraybuffer')], { type: 'image/jpeg' }); }
+    const files = {}; for (const n of ['original.jpg', 'contours.jpg', 'gradcam.jpg', 'probability.jpg', 'overlay.jpg', 'change.jpg', 'earlier_aligned.jpg', 'report.jpg']) { const e = z.file(`visit_${v.visit}/${n}`); if (e) files[n] = new Blob([await e.async('arraybuffer')], { type: 'image/jpeg' }); }
     files['original.jpg'] || bad(`The photo of visit ${v.visit} is missing.`); visits.push({ json: v, files }); }
   return { person: typeof j.person === 'string' ? j.person : '', visits };
 }
