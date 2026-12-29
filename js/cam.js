@@ -1,9 +1,9 @@
 // Second device: camera only. All buttons are on the first device.
-import { Link } from './link.js?v=14';
-import { place } from './geometry.js?v=14';
+import { Link } from './link.js?v=15';
+import { place } from './geometry.js?v=15';
 const $ = id => document.getElementById(id), video = $('video'), say = t => $('text').textContent = t, sleep = ms => new Promise(r => setTimeout(r, ms));
 const [room, key] = location.hash.slice(1).split('.');
-let stream, track, mode = 'wait', facing = 'environment', ghost = null, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;
+let stream, track, mode = 'wait', facing = 'environment', ghost = null, see = { lines: true, box: true }, zipBlob, lock, failedAt = 0, stopLive = 0, want = {}, digital = 1, rot = 0, sending = null, noLight = false;
 if (!/^[a-z0-9]{12}$/.test(room || '') || !key) say('Please scan the QR code on the first device again.');
 else {
   const link = new Link(room, key, 'c', { msg, state: s => {
@@ -14,9 +14,10 @@ else {
   link.ready.then(() => link.send({ t: 'hello' }, null, { web: true })).then(() => link.offer(null)).catch(() => say('No connection. Check the internet and scan again.'));
 
   async function msg(m, bytes) {
-    if (m.t === 'mode') { mode = m.mode; ghost = m.ghost || null; $('pick').hidden = mode !== 'zip'; $('save').hidden = $('light').hidden = true;
+    if (m.t === 'mode') { mode = m.mode; ghost = m.ghost || null; see = m.see || see; $('pick').hidden = mode !== 'zip'; $('save').hidden = $('light').hidden = true;
       if (mode === 'live') await openCam(); else { stopCam(); if (mode === 'zip') say('Choose the ZIP file of your earlier visit.'); if (mode === 'wait') say('Look at the first device.'); } }
     if (m.t === 'hint') { say(m.text); drawGhost(m.ok); }
+    if (m.t === 'see') { see = m; drawGhost(false); }
     if (m.t === 'set') control(m);
     if (m.t === 'shot') shoot();
     if (m.t === 'zip') { zipBlob = new Blob([bytes], { type: 'application/zip' }); $('save').dataset.name = m.name; $('save').hidden = false; say('Your file is ready.'); }
@@ -106,7 +107,9 @@ else {
     try { say('Sending the photo…'); await link.send({ t: 'photo', camera: { width: best.width, height: best.height, zoom: digital > 1 ? +digital.toFixed(2) : z.zoom ?? null, digital_zoom: digital > 1, light: !!want.torch, turned_degrees: rot, exposure_compensation: z.exposureCompensation ?? null, sharpness: +bs.toFixed(1) } }, b); say('Done. Look at the first device.'); } catch { say('Sending failed. Press Capture again.'); }
   }
   function drawGhost(ok) { const c = $('over'), g = c.getContext('2d'), d = devicePixelRatio || 1, w = c.width = c.clientWidth * d, h = c.height = c.clientHeight * d; if (!ghost || !video.videoWidth) return;
-    const o = part().full, f = place(o.w, o.h, w, h), p = place(ghost.W, ghost.H, o.w, o.h); const C = { sick: '#ff3b30', next: '#2f8cff', ok: '#34c759' };
+    const o = part().full, f = place(o.w, o.h, w, h), p = place(ghost.W, ghost.H, o.w, o.h); const C = { sick: '#ff3b30', next: '#2f8cff', ok: '#34c759' }, at = ([x, y]) => [f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)]; g.globalAlpha = 0.6;
+    if (see.box && ghost.box?.length) { g.beginPath(); for (const q of ghost.box) g.lineTo(...at(q)); g.closePath(); g.lineWidth = 2.4 * d; g.strokeStyle = '#a97bff'; g.stroke(); }
+    if (see.lines)
     ghost.teeth.forEach((q, i) => { const k = ghost.roles?.[i] || 'ok'; g.beginPath(); for (const [x, y] of q) g.lineTo(f.x + f.s * (p.x + p.s * x * ghost.W), f.y + f.s * (p.y + p.s * y * ghost.H)); g.closePath(); g.lineWidth = (k === 'ok' ? 1.2 : 2.4) * d; g.strokeStyle = C[k]; g.stroke(); }); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && mode === 'live' && (!track || track.readyState === 'ended' || track.muted)) openCam(); });
 }

@@ -1,9 +1,9 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=14';
-import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP } from './geometry.js?v=14';
-import * as R from './report.js?v=14';
-import { SURVEY_URL } from './config.js?v=14';
-import './models.js?v=14';
+import { Link, newRoom } from './link.js?v=15';
+import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP, frameOf, corners } from './geometry.js?v=15';
+import * as R from './report.js?v=15';
+import { SURVEY_URL } from './config.js?v=15';
+import './models.js?v=15';
 document.querySelectorAll('.survey').forEach(a => { a.hidden = !SURVEY_URL; if (SURVEY_URL) a.href = SURVEY_URL; });
 const $ = id => document.getElementById(id), MATCH_OK = 0.5;
 let step = 'start', link, prev = null, prevImg = null, lightAsked = false, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
@@ -14,7 +14,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=14'); worker.onmessage = ({ data: d }) => { const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=15'); worker.onmessage = ({ data: d }) => { const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const ai = (m, move = []) => new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, ...m }, move); });
@@ -31,7 +31,7 @@ const modelsReady = Promise.all(Object.entries(MODELS).map(async ([id, m]) => { 
 // ---- start ----
 $('first').onclick = () => { reset(); person = $('person').value.trim(); pair(); };
 $('second').onclick = () => { reset(); person = $('person').value.trim(); go('zip'); };
-const showGuide = () => import('./guide.js?v=14').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
+const showGuide = () => import('./guide.js?v=15').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { reset(); go('start'); });
 $('zipHere').onclick = () => $('zipFile').click();
 $('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openZip(f); };
@@ -74,17 +74,17 @@ function lookAt() { const m = 50 * (look.s - 1); look.x = Math.min(m, Math.max(-
 function ask() { tell({ t: 'shot' }); const l = link; setTimeout(() => { if (busy && step === 'live' && l === link) { busy = false; unfreeze(); keys(); setHint('No photo arrived. Please try again.'); } }, 30000); }
 
 // ---- live view ----
-function live() { busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, roles: prevRoles, teeth: prev.teeth.map(t => t.outline) } }); unfreeze(); clearInterval(timer); timer = setInterval(watch, 250);
+function live() { $('layers').hidden = !prev; setLayers(); busy = false; frameImg = null; caps = {}; zoom = 1; light = zoomSet = false; spot = null; go('live'); keys(); setHint('Waiting for the picture…'); tell({ t: 'mode', mode: 'live', ghost: prev && { W: prev.W, H: prev.H, roles: prevRoles, teeth: prev.teeth.map(t => t.outline), box: corners(frameOf(prev)) }, see: layers() }); unfreeze(); clearInterval(timer); timer = setInterval(watch, 250);
   const l = link; setTimeout(() => { if (l === link && step === 'live' && !source()) setHint('No video yet. Put both devices on the same Wi-Fi'); }, 20000); }
 function keys() { // always visible; grey when the phone's browser does not allow it
   const on = !!caps.zoom && !busy && !frozen, z = frozen ? look.s : zoom; $('zIn').disabled = frozen ? z >= 5 : !on || zoom >= caps.zoom.max; $('zOut').disabled = frozen ? z <= 1 : !on || zoom <= caps.zoom.min; $('freezeText').textContent = frozen ? 'Live again' : 'Freeze'; $('freeze').classList.toggle('main', !!frozen); $('freeze').disabled = !source() || (busy && !freezing); $('shotText').textContent = frozen ? 'Use this photo' : 'Capture'; $('light').disabled = !on || !caps.light; $('focus').disabled = !on || !caps.focus; $('flip').disabled = busy || !!frozen; $('rotate').disabled = !on;
   $('gGlare').hidden = caps.ev == null; $('zVal').textContent = z.toFixed(1) + '×'; $('lightText').textContent = light ? 'Light is on' : 'Light'; $('light').classList.toggle('main', light); $('light').setAttribute('aria-pressed', light); $('shot').disabled = busy || !source();
-  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = frozen ? 'Zoom in to inspect. Drag the picture to move it.' : (prev ? 'The lines show the teeth of your last visit. They are only a guide: get close to them and capture. The computer fits them afterwards. ' : '') + (!caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') : '')); }
+  const no = [!caps.light && 'light', !caps.focus && 'focus'].filter(Boolean).join(' and '); $('tapNote').textContent = frozen ? 'Zoom in to inspect. Drag the picture to move it.' : (prev ? 'Fit the same teeth into the rectangle, then get close to the tooth lines and capture. The computer does the exact fit afterwards. ' : '') + (!caps.zoom ? 'Waiting for the camera…' : (caps.focus ? 'Click on the picture to focus there. "Auto focus" goes back to normal. ' : '') + (no ? `The browser of this phone does not allow control of the ${no}.` + (caps.focus ? '' : ' The phone focuses by itself.') : '')); }
 function source() { const v = $('video'); return frameImg ? { s: frameImg, w: frameImg.width, h: frameImg.height } : v.srcObject && v.videoWidth ? { s: v, w: v.videoWidth, h: v.videoHeight } : null; }
 let hintNow = '', sent = 0;
 function setHint(t, ok = false, score) { const see = mirror ? SWAP[t] || t : t; $('hint').textContent = score == null ? see : `${see}  ·  match ${Math.round(100 * score)}%`; $('hint').className = ok ? 'ok' : ''; if (t !== hintNow || Date.now() - sent > 1000) { hintNow = t; sent = Date.now(); if (source()) tell({ t: 'hint', text: t, ok }); } }
 const probe = new OffscreenCanvas(96, 96).getContext('2d', { willReadFrequently: true });
-function watch() { if (step !== 'live') return clearInterval(timer); const f = source(); keys(); if (!f || busy || frozen) return;
+function watch() { if (step !== 'live') return clearInterval(timer); const f = source(); keys(); firstPic(f); if (!f && prev) ghost({ w: prev.W, h: prev.H }, false); if (!f || busy || frozen) return;
   // Light and shine in the middle of the picture
   probe.drawImage(f.s, f.w * 0.2, f.h * 0.2, f.w * 0.6, f.h * 0.6, 0, 0, 96, 96); const d = probe.getImageData(0, 0, 96, 96).data; let sum = 0, shine = 0;
   for (let i = 0; i < d.length; i += 4) { const a = Math.max(d[i], d[i + 1], d[i + 2]), b = Math.min(d[i], d[i + 1], d[i + 2]); sum += a; if (a >= 235 && (a - b) / a <= 0.15) shine++; }
@@ -94,7 +94,13 @@ function watch() { if (step !== 'live') return clearInterval(timer); const f = s
 function ghost(f, ok) { const c = $('over'), k = devicePixelRatio || 1, w = c.width = c.clientWidth * k, h = c.height = c.clientHeight * k; const g = c.getContext('2d'), a = place(f.w, f.h, w, h);
   if (spot) { const X = a.x + a.s * spot.x * f.w, Y = a.y + a.s * spot.y * f.h, q = 26 * k; g.strokeStyle = Date.now() - spot.at < 1200 ? '#ffd54a' : 'rgba(255,213,74,.6)'; g.lineWidth = 2 * k; g.strokeRect(X - q, Y - q, 2 * q, 2 * q); }
   if (!prev) return; const p = place(prev.W, prev.H, f.w, f.h);
-  R.drawOverlay(g, prev, prevRoles, (x, y) => [a.x + a.s * (p.x + p.s * x * prev.W), a.y + a.s * (p.y + p.s * y * prev.H)], k * (ok ? 1.3 : 1)); }
+  const P = (x, y) => [a.x + a.s * (p.x + p.s * x * prev.W), a.y + a.s * (p.y + p.s * y * prev.H)], u = k * (ok ? 1.3 : 1), see = layers();
+  g.globalAlpha = 0.55; if (see.lines) R.drawOverlay(g, prev, prevRoles, P, u); if (see.box) R.drawFrame(g, corners(frameOf(prev)).map(q => P(...q)), u); g.globalAlpha = 1; } // light, so that the teeth stay visible
+// ---- what is shown of the last visit: tooth lines, rectangle, photo. The phone shows the same lines ----
+const LAYER = ['showLines', 'showBox', 'showPic'], layers = () => ({ lines: $('showLines').checked, box: $('showBox').checked });
+function setLayers() { if (!prev) return firstPic(); const b = visits.at(-1).files['original.jpg']; if ($('firstPic').of !== b) { if ($('firstPic').src) URL.revokeObjectURL($('firstPic').src); $('firstPic').src = $('firstSmall').src = URL.createObjectURL(b); $('firstDate').textContent = `Visit ${prev.visit}, ${prev.date}`; $('firstPic').of = b; } firstPic(source()); }
+function firstPic(f) { const on = !!prev && $('showPic').checked; $('firstPic').hidden = !on || !!f; $('firstSide').hidden = !on || !f; } // in the large picture until the camera is open, then beside it
+for (const id of LAYER) { try { if (localStorage.getItem(id) === '0') $(id).checked = false; } catch {} $(id).onchange = () => { try { localStorage.setItem(id, $(id).checked ? '1' : '0'); } catch {} const f = source(); firstPic(f); if (prev && (f || step === 'live')) ghost(f || { w: prev.W, h: prev.H }, false); tell({ t: 'see', ...layers() }); }; }
 function setZoom(z) { if (!caps.zoom) return; zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z)); zoomed = Date.now(); tell({ t: 'set', zoom }); keys(); }
 const zoomBy = q => { if (frozen) { look.s = Math.min(5, Math.max(1, look.s * q)); if (look.s < 1.05) look.s = 1; lookAt(); keys(); } else setZoom(zoom * q); };
 $('zIn').onclick = () => zoomBy(1.15); $('zOut').onclick = () => zoomBy(1 / 1.15);
@@ -117,7 +123,7 @@ $('stage').onclick = e => { const f = source(); if (!f || !caps.focus || frozen 
 // Shift counts only when it is pressed alone, because + needs Shift on many keyboards
 let shiftAlone = false; addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && step === 'live' && !$('freeze').disabled) $('freeze').click(); shiftAlone = false; });
 addEventListener('pointerdown', () => shiftAlone = false);
-const LIVE = { ' ': 'shot', enter: 'shot', f: 'focus', l: 'light', r: 'rotate', m: 'mirror', '+': 'zIn', '=': 'zIn', q: 'zIn', arrowup: 'zIn', '-': 'zOut', a: 'zOut', arrowdown: 'zOut' };
+const LIVE = { ' ': 'shot', enter: 'shot', f: 'focus', l: 'light', r: 'rotate', m: 'mirror', t: 'showLines', b: 'showBox', p: 'showPic', '+': 'zIn', '=': 'zIn', q: 'zIn', arrowup: 'zIn', '-': 'zOut', a: 'zOut', arrowdown: 'zOut' };
 const FIT = { enter: 'fitOk', ' ': 'fitOk', b: 'fitBest', q: 'fitIn', a: 'fitOut', '+': 'fitIn', '=': 'fitIn', '-': 'fitOut', x: 'fitR', z: 'fitL' }, NUDGE = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] };
 addEventListener('keydown', e => { shiftAlone = e.key === 'Shift' && !e.ctrlKey && !e.altKey && !e.metaKey; if ((step !== 'live' && step !== 'fit') || e.ctrlKey || e.metaKey || e.altKey) return; const key = e.key.toLowerCase();
   if (step === 'fit' && NUDGE[key]) { e.preventDefault(); const k = (e.shiftKey ? 10 : 1) * fresh.img.width / 1000; return fitChange(1, 0, NUDGE[key][0] * k, NUDGE[key][1] * k); }
@@ -127,10 +133,11 @@ addEventListener('keydown', e => { shiftAlone = e.key === 'Shift' && !e.ctrlKey 
 
 // ---- fitting the earlier visit on the new photo ----
 let fresh = null, fitDraw = 0; // fresh = { blob, img, r, info, cur, fitter, T, best, byHand }
-function openFit() { go('fit'); $('fitTitle').textContent = `Alignment with visit ${prev.visit}`; $('fitKey').replaceChildren(legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x]).concat([['Teeth in the new photo', '#fff']]))); requestAnimationFrame(drawFitting); }
+function openFit() { go('fit'); $('fitTitle').textContent = `Alignment with visit ${prev.visit}`; $('fitKey').replaceChildren(legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x]).concat([['Rectangle around the teeth of the last visit', R.FRAME], ['Teeth in the new photo', '#fff']]))); requestAnimationFrame(drawFitting); }
 function drawFitting() { fitDraw = 0; if (step !== 'fit' || !fresh) return; const c = $('fitC'), F = fresh, W = c.clientWidth * (devicePixelRatio || 1), k = W / F.img.width; if (!W) return; c.width = W; c.height = F.img.height * k; const g = c.getContext('2d'), u = Math.max(c.width, c.height) / 900; g.drawImage(F.img, 0, 0, c.width, c.height);
   g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.2 * u; g.setLineDash([4 * u, 4 * u]); for (const t of F.cur.teeth) { g.beginPath(); for (const [x, y] of t.outline) g.lineTo(x * c.width, y * c.height); g.closePath(); g.stroke(); } g.setLineDash([]);
   R.drawOverlay(g, prev, prevRoles, (x, y) => apply(F.T, x * prev.W, y * prev.H).map(v => v * k), u);
+  R.drawFrame(g, corners(frameOf(prev)).map(([x, y]) => apply(F.T, x * prev.W, y * prev.H).map(v => v * k)), u);
   const m = F.fitter.measure(F.T); if (!F.best || m.all > F.best.v + 1e-6) F.best = { v: m.all, T: F.T }; const p = x => Math.round(100 * x) + '%';
   $('fitNow').textContent = p(m.all); $('fitNow').className = m.all >= GOOD_OVERLAP ? 'good' : m.all >= MIN_OVERLAP ? 'mid' : 'low'; $('fitTop').textContent = p(F.best.v); $('fitEach').textContent = m.teeth.filter(t => t.overlap != null).map(t => `${t.tooth} ${p(t.overlap)}`).join('   ');
   $('fitWord').textContent = m.all >= GOOD_OVERLAP ? 'Good alignment' : m.all >= MIN_OVERLAP ? 'Usable. You can proceed.' : 'Too low: this looks like other teeth or a very different view. Please take the photo again.'; $('fitBest').disabled = F.T === F.best.T; }
@@ -163,11 +170,11 @@ async function finish() {
     if (!fresh.r) { go('work'); if (prev) { $('workTitle').textContent = 'Comparing the two visits'; $('workText').textContent = 'The AI looks for caries in the new photo and compares it with the earlier visit.'; } fresh.r = await findCaries(); }
     const { blob, img, r, info, fitter, T, byHand } = fresh, json = R.record(r, info);
     const ch = fitter && T ? compare(prev, json, T, fitter) : null; if (ch) { ch.json.alignment.fitted = byHand ? 'by hand' : 'automatic'; sameNumbers(json, ch.json); json.change = ch.json; }
-    const teethKey = legend([['Tooth', '#00d6f0'], ...Object.entries(R.COLOR)]), isCam = r.camKind !== 'probability', camName = isCam ? 'Grad-CAM' : 'Caries probability', camFile = isCam ? 'gradcam.jpg' : 'probability.jpg', camKey = el('small', isCam ? 'Red = areas that pushed the AI most to "caries"' : 'Red = the AI is most sure of caries here'), lines = R.drawContours(img, json), cam = R.drawCam(img, json, r.cam, r.camSize), c = { json, pair: [], pics: [] };
+    const inFrame = ch?.json.frame?.corners, teethKey = legend([['Tooth', '#00d6f0'], ['Frame', R.FRAME], ...Object.entries(R.COLOR)]), isCam = r.camKind !== 'probability', camName = isCam ? 'Grad-CAM' : 'Caries probability', camFile = isCam ? 'gradcam.jpg' : 'probability.jpg', camKey = el('small', isCam ? 'Red = areas that pushed the AI most to "caries"' : 'Red = the AI is most sure of caries here'), lines = R.drawContours(img, json, inFrame), cam = R.drawCam(img, json, r.cam, r.camSize), c = { json, pair: [], pics: [] };
     c.files = { 'original.jpg': blob, 'contours.jpg': await R.jpg(lines), [camFile]: await R.jpg(cam) };
     if (!ch) c.pics = [['Original photo', R.drawOriginal(img)], ['Contour lines', lines, teethKey], [camName, cam, camKey]];
-    else { const old = R.mapVisit(prev, T, img.width, img.height), before = R.drawContours(R.warp(prevImg, T, img.width, img.height), old), map = R.drawChange(img, ch.map), fit = R.drawFit(img, prev, prevRoles, T); c.old = old;
-      c.pair = [[`Before: visit ${prev.visit}, ${prev.date}`, before, legend(Object.entries(R.COLOR))], [`Now: visit ${info.visit}, ${info.date}`, lines, legend(Object.entries(R.COLOR))]];
+    else { const old = R.mapVisit(prev, T, img.width, img.height), before = R.drawContours(R.warp(prevImg, T, img.width, img.height), old, inFrame), map = R.drawChange(img, ch.map), fit = R.drawFit(img, prev, prevRoles, T); c.old = old;
+      c.pair = [[`Before: visit ${prev.visit}, ${prev.date}`, before, legend([...Object.entries(R.COLOR), ['Frame', R.FRAME]])], [`Now: visit ${info.visit}, ${info.date}`, lines, legend([...Object.entries(R.COLOR), ['Same frame', R.FRAME]])]];
       c.pics = [['What changed', map, legend(R.CHANGE.slice(1))], [`Alignment ${Math.round(100 * ch.json.tooth_overlap)}%`, fit, el('small', `Tooth lines of visit ${prev.visit} on the new photo`)], [camName + ' now', cam, camKey], [`Original photo, visit ${prev.visit}`, R.drawOriginal(prevImg)], [`Original photo, visit ${info.visit}`, R.drawOriginal(img)]];
       const oldCam = visits.at(-1).files[camFile]; if (oldCam) c.pics.splice(2, 0, [camName + ' before', R.drawOriginal(await createImageBitmap(oldCam)), camKey.cloneNode(true)]);
       Object.assign(c.files, { 'overlay.jpg': await R.jpg(fit), 'change.jpg': await R.jpg(map), 'earlier_aligned.jpg': await R.jpg(before) }); }
@@ -186,7 +193,7 @@ function show() {
   $('rTitle').textContent = !s.teeth ? 'No teeth found' : bad ? 'The two photos cannot be compared' : more.length ? `Possible progression on ${more.join(', ')}` : c ? `No clear progression since visit ${c.from_visit}` + (c.teeth.some(t => t.result === 'cannot compare' && (t.before_sites || t.now_sites)) ? ' on the teeth that could be compared' : '') + (small.length ? `, but a new small area on ${small.join(', ')}` : '') : s.sites ? 'Possible caries found' : 'No caries marked'; $('rMeta').textContent = [person, v.view, `Visit ${v.visit}`, v.taken_text, `AI model: ${short(modelOf(v))}`].filter(Boolean).join('  ·  ');
   const w = !s.teeth ? 'No teeth were found. Move closer, use the light and take the photo again.' : prev && !c ? `No comparison with visit ${prev.visit}: the teeth could not be matched. Please take the photo again.` : c && !c.reliable ? `The alignment is only ${Math.round(100 * c.tooth_overlap)}%. ${bad ? 'These are probably other teeth. Please take the photo again.' : 'The comparison is less reliable. You can correct the alignment or take the photo again.'}` : ''; const mix = c && modelOf(prev) !== modelOf(v) ? `The two visits used different AI models (${short(modelOf(prev))} and ${short(modelOf(v))}). A part of the change can come from the model.` : '', all = [w, mix].filter(Boolean).join(' '); $('rWarn').textContent = all; $('rWarn').hidden = !all;
   const q = c?.same_teeth, arrow = (a, b, u = '') => a === b ? a + u : `${a}${u} → ${b}${u}`;
-  $('nums').replaceChildren(...(c ? [[Math.round(100 * c.tooth_overlap) + '%', 'alignment'], [q.teeth, 'teeth compared'], [arrow(q.before_sites, q.now_sites), 'caries sites on these teeth'], [arrow(q.before_percent, q.now_percent, '%'), 'of their surface']] : [[s.teeth, 'teeth seen'], [s.sites, 'possible caries sites'], [s.area_percent + '%', 'of visible tooth surface'], [s.highest_stage === 'none' ? '–' : s.highest_stage, 'highest stage']]).map(([b, t]) => { const d = el('div'); d.append(el('b', String(b)), t); return d; }));
+  $('nums').replaceChildren(...(c ? [[Math.round(100 * c.tooth_overlap) + '%', 'alignment'], [q.teeth, 'teeth compared'], [arrow(q.before_sites, q.now_sites), 'caries sites on these teeth'], [arrow(q.before_percent, q.now_percent, '%'), 'of their surface'], ...(c.frame ? [[arrow(c.frame.before_percent, c.frame.now_percent, '%'), 'of the same frame']] : [])] : [[s.teeth, 'teeth seen'], [s.sites, 'possible caries sites'], [s.area_percent + '%', 'of visible tooth surface'], [s.highest_stage === 'none' ? '–' : s.highest_stage, 'highest stage']]).map(([b, t]) => { const d = el('div'); d.append(el('b', String(b)), t); return d; }));
   showSay(); const card = ([t, p, key]) => { const f = el('figure'), h = el('figcaption', t); if (key) h.append(key); p.onclick = () => f.classList.toggle('big'); f.append(p, h); return f; };
   $('pair').replaceChildren(...cur.pair.map(card)); $('pair').hidden = !c; $('pics').replaceChildren(...cur.pics.map(card));
   $('refit').hidden = !c; $('changeBox').hidden = !c; if (c) { $('chTitle').textContent = `Tooth by tooth: visit ${c.from_visit} and visit ${c.to_visit}`; const old = new Map(cur.old.teeth.map(t => [t.tooth, t])), now = new Map(v.teeth.map(t => [t.tooth, t]));

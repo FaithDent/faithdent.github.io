@@ -10,6 +10,9 @@ function fill(poly, w, h, cell) { // every grid cell whose centre is inside the 
     xs.sort((a, b) => a - b); for (let k = 0; k + 1 < xs.length; k += 2) for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(w - 1, Math.ceil(xs[k + 1] - 0.5) - 1); x++) cell(y * w + x); } }
 const grid = (v, long) => { const k = long / Math.max(v.W, v.H); return { w: Math.round(v.W * k), h: Math.round(v.H * k), k }; };
 const at = (poly, g) => poly.map(([x, y]) => [x * g.w, y * g.h]);
+/** The frame: the smallest upright rectangle around all teeth of a visit, 0..1 of the photo. It is saved with the visit; older files get it from their tooth lines. */
+export function frameOf(v) { const f = v.frame; if (f && [f.x0, f.y0, f.x1, f.y1].every(Number.isFinite) && f.x1 > f.x0 && f.y1 > f.y0) return f; let x0 = 1, y0 = 1, x1 = 0, y1 = 0; for (const t of v.teeth) for (const [x, y] of t.outline) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null; }
+export const corners = f => f ? [[f.x0, f.y0], [f.x1, f.y0], [f.x1, f.y1], [f.x0, f.y1]] : [];
 // A position is a 3 x 3 table of 9 numbers (the last is 1). It can shift, resize, roll, stretch and tilt.
 export const apply = (T, x, y) => { const w = T[6] * x + T[7] * y + 1; return [(T[0] * x + T[1] * y + T[2]) / w, (T[3] * x + T[4] * y + T[5]) / w]; };
 export const mul = (A, B) => { const o = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o.push(A[3 * r] * B[c] + A[3 * r + 1] * B[3 + c] + A[3 * r + 2] * B[6 + c]); return o.map(v => v / o[8]); };
@@ -111,9 +114,12 @@ export function compare(prev, cur, T, fitter) {
   for (const q of prev.teeth) for (const s of q.sites) fill(move(at(s.outline, gp), t), w, h, i => A[i] = 1);
   for (const q of cur.teeth) for (const s of q.sites) fill(at(s.outline, gc), w, h, i => B[i] = 1);
   for (let i = 0; i < c.length; i++) if (V[i] && (A[i] || B[i])) n[c[i] = A[i] && B[i] ? 2 : B[i] ? 1 : 3]++;
+  // The frame of the earlier visit is carried to its place on the new photo. Caries area inside it, before and now, only where both photos show the place
+  const F = frameOf(prev), fr = [0, 0, 0]; if (F) fill(move(at(corners(F), gp), t), w, h, i => { if (V[i]) { fr[0]++; if (A[i]) fr[1]++; if (B[i]) fr[2]++; } });
   const all = n[1] + n[2] + n[3], pct = x => +x.toFixed(1), sum = (list, q) => list.reduce((s, t) => s + q(t), 0), M = [...m].filter(([i, k]) => size[k] > 0.75 && size[k] < 1.33), P = M.map(([i]) => prev.teeth[i]), C = M.map(([, k]) => cur.teeth[k]), share = l => l.length ? pct(100 * sum(l, t => t.lesion_px) / sum(l, t => t.tooth_px)) : 0;
   const same = { teeth: M.length, before_sites: sum(P, t => t.sites.length), now_sites: sum(C, t => t.sites.length), before_percent: share(P), now_percent: share(C) };
   return { map: { w, h, c }, json: { from_visit: prev.visit, to_visit: cur.visit, tooth_overlap: +f.iou.toFixed(3), reliable: f.iou >= GOOD_OVERLAP, limit_points: LIMIT_POINTS, same_teeth: same,
+    frame: fr[0] ? { of_visit: prev.visit, before_percent: +(100 * fr[1] / fr[0]).toFixed(2), now_percent: +(100 * fr[2] / fr[0]).toFixed(2), corners: corners(F).map(([x, y]) => { const [X, Y] = apply(T, x * prev.W, y * prev.H); return [+(X / cur.W).toFixed(4), +(Y / cur.H).toFixed(4)]; }) } : null,
     fitted_teeth: got.teeth.map(q => ({ tooth: q.tooth, overlap: q.overlap == null ? null : +q.overlap.toFixed(3) })), alignment: { percent: pct(100 * f.iou), scale: +Math.sqrt(Math.abs(T[0] * T[4] - T[1] * T[3])).toFixed(4), roll_degrees: +(Math.atan2(T[3], T[0]) * 180 / Math.PI).toFixed(2), shift_px: [Math.round(T[2]), Math.round(T[5])], matrix: T.map(v => +v.toPrecision(7)) }, teeth,
     not_matched: { before: prev.teeth.filter((_, i) => !m.has(i)).map(q => q.tooth), now: cur.teeth.filter((_, k) => !used.has(k)).map(q => q.tooth) },
     lesion_area_share: all ? { new: +(n[1] / all).toFixed(3), still_there: +(n[2] / all).toFixed(3), no_longer_seen: +(n[3] / all).toFixed(3) } : null } };

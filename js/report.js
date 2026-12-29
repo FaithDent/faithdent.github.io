@@ -1,7 +1,8 @@
 // Pictures, text and ZIP of the report.
-import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse } from './geometry.js?v=14';
-import { makeXlsx, dataSheets } from './xlsx.js?v=14';
+import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse, frameOf, corners } from './geometry.js?v=15';
+import { makeXlsx, dataSheets } from './xlsx.js?v=15';
 export const STAGES = ['Initial', 'Moderate', 'Advanced'], COLOR = { Initial: '#3cc83c', Moderate: '#ffa500', Advanced: '#e62828' };
+export const FRAME = '#a97bff';
 export const CHANGE = [null, ['New', '#eb4034'], ['Still there', '#f0b020'], ['No longer seen', '#38be78']];
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
 export const jpg = (c, q = 0.92) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
@@ -12,16 +13,20 @@ export function record(r, info) {
   const teeth = r.teeth.sort((a, b) => a.cx - b.cx).map((t, i) => { const px = t.sites.reduce((s, x) => s + x.px, 0);
     return { tooth: 'T' + (i + 1), detection_confidence: +t.conf.toFixed(3), tooth_px: t.px, lesion_px: px, area_percent: +(100 * px / t.px).toFixed(1), centre: [+t.cx.toFixed(4), +t.cy.toFixed(4)], outline: t.outline,
       sites: t.sites.map((s, k) => ({ site: `T${i + 1}-${k + 1}`, stage: STAGES[s.stage - 1], stage_number: s.stage, stage_probabilities: Object.fromEntries(STAGES.map((n, c) => [n, +s.prob[c].toFixed(3)])), lesion_confidence: +s.conf.toFixed(3), lesion_px: s.px, percent_of_tooth: +(100 * s.px / t.px).toFixed(1), outline: s.outline })) }; });
+  const f = frameOf({ teeth }), frame = f && Object.fromEntries(Object.entries(f).map(([k, x]) => [k, +x.toFixed(4)])); // rectangle around the teeth
   const all = teeth.flatMap(t => t.sites), T = teeth.reduce((s, t) => s + t.tooth_px, 0), L = teeth.reduce((s, t) => s + t.lesion_px, 0);
   return { ...info, W: r.W, H: r.H, summary: { teeth: teeth.length, affected_teeth: teeth.filter(t => t.sites.length).length, sites: all.length, area_percent: T ? +(100 * L / T).toFixed(1) : 0,
       sites_by_stage: Object.fromEntries(STAGES.map(n => [n, all.filter(s => s.stage === n).length])), highest_stage: all.length ? STAGES[Math.max(...all.map(s => s.stage_number)) - 1] : 'none' },
     grad_cam: r.camKind === 'probability' ? null : { target: r.camOnSites ? 'caries score, summed over the pixels marked as caries' : 'caries score, summed over all tooth pixels (nothing was marked)', layer: 'decoder block 2 (80 x 80)', shown: 'on teeth only' },
-    model: { teeth: 'YOLO26n-seg', caries_id: r.model?.id, caries: (r.model?.name || '') + ', ADA CCS stages', caries_threshold: r.thr, tooth_threshold: 0.25, grid: '640 x 640; px counts are on this grid', smallest_site_px: 10, time_ms: r.ms }, teeth };
+    model: { teeth: 'YOLO26n-seg', caries_id: r.model?.id, caries: (r.model?.name || '') + ', ADA CCS stages', caries_threshold: r.thr, tooth_threshold: 0.25, grid: '640 x 640; px counts are on this grid', smallest_site_px: 10, time_ms: r.ms }, frame, teeth };
 }
 
 export function drawOriginal(img) { const c = canvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0); return c; }
-export function drawContours(img, v) {
-  const c = drawOriginal(img), g = c.getContext('2d'), W = c.width, H = c.height, u = Math.max(W, H) / 1000; g.lineJoin = 'round';
+/** The rectangle around the teeth. q = its four corners on the canvas. */
+export function drawFrame(g, q, u) { if (q.length < 4) return; g.save(); g.lineJoin = 'miter'; g.setLineDash([]); for (const [c, w] of [['rgba(0,0,0,.55)', 4.4], [FRAME, 2.4]]) { g.beginPath(); for (const [x, y] of q) g.lineTo(x, y); g.closePath(); g.strokeStyle = c; g.lineWidth = w * u; g.stroke(); } g.restore(); }
+/** box = corners of the rectangle, 0..1 of this picture (default: the rectangle of this visit) */
+export function drawContours(img, v, box = corners(frameOf(v))) {
+  const c = drawOriginal(img), g = c.getContext('2d'), W = c.width, H = c.height, u = Math.max(W, H) / 1000; g.lineJoin = 'round'; drawFrame(g, box.map(([x, y]) => [x * W, y * H]), u);
   for (const t of v.teeth) { trace(g, t.outline, W, H); g.lineWidth = 1.6 * u; g.strokeStyle = 'rgba(0,214,240,.9)'; g.stroke(); }
   for (const t of v.teeth) for (const s of t.sites) { trace(g, s.outline, W, H); g.fillStyle = COLOR[s.stage] + '33'; g.fill(); g.lineWidth = 4.5 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.stroke(); g.lineWidth = 2.6 * u; g.strokeStyle = COLOR[s.stage]; g.stroke(); }
   g.font = `600 ${15 * u}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; const taken = [];
@@ -42,7 +47,7 @@ export function drawOverlay(g, v, rs, P, u) {
   g.lineJoin = 'round'; const path = o => { g.beginPath(); for (const [x, y] of o) g.lineTo(...P(x, y)); g.closePath(); };
   for (const want of ['ok', 'next', 'sick']) v.teeth.forEach((t, i) => { if (rs[i] !== want) return; const strong = want !== 'ok'; path(t.outline); g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = (strong ? 4.4 : 3) * u; g.stroke(); g.strokeStyle = ROLE[want][1]; g.lineWidth = (strong ? 2.4 : 1.4) * u; g.stroke(); });
 }
-export function drawFit(img, v, rs, T) { const c = drawOriginal(img); drawOverlay(c.getContext('2d'), v, rs, (x, y) => apply(T, x * v.W, y * v.H), Math.max(c.width, c.height) / 900); return c; }
+export function drawFit(img, v, rs, T) { const c = drawOriginal(img), g = c.getContext('2d'), P = (x, y) => apply(T, x * v.W, y * v.H), u = Math.max(c.width, c.height) / 900; drawOverlay(g, v, rs, P, u); drawFrame(g, corners(frameOf(v)).map(q => P(...q)), u); return c; }
 /** The earlier photo as the camera would see it from the place of the new photo (w x h). */
 export function warp(img, T, w, h) {
   const a = drawOriginal(img), W = a.width, H = a.height, S = a.getContext('2d').getImageData(0, 0, W, H).data, c = canvas(w, h), g = c.getContext('2d'), out = g.createImageData(c.width, c.height), D = out.data, M = inverse(T);
