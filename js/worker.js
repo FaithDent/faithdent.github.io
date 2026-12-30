@@ -1,5 +1,5 @@
 // Runs once per photo: teeth (YOLO26n-seg) -> black background -> caries + stage (the model chosen in the menu, see models.js).
-importScripts('../vendor/ort.min.js', 'models.js?v=15');
+importScripts('../vendor/ort.min.js', 'models.js?v=16');
 const N = 640, M = N * N, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
 const MIN_TOOTH = 133, MIN_SITE = 10; // px on the 640 grid = 400 and 30 px on the phone app's 960 x 1280 photo
 ort.env.wasm.wasmPaths = new URL('../vendor/', location.href).href;

@@ -1,20 +1,20 @@
 // First device: display, all buttons, analysis and report.
-import { Link, newRoom } from './link.js?v=15';
-import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP, frameOf, corners } from './geometry.js?v=15';
-import * as R from './report.js?v=15';
-import { SURVEY_URL } from './config.js?v=15';
-import './models.js?v=15';
+import { Link, newRoom } from './link.js?v=16';
+import { compare, place, Guide, roles, Fitter, change, apply, ROLE, GOOD_OVERLAP, MIN_OVERLAP, frameOf, corners } from './geometry.js?v=16';
+import * as R from './report.js?v=16';
+import { SURVEY_URL } from './config.js?v=16';
+import './models.js?v=16';
 document.querySelectorAll('.survey').forEach(a => { a.hidden = !SURVEY_URL; if (SURVEY_URL) a.href = SURVEY_URL; });
 const $ = id => document.getElementById(id), MATCH_OK = 0.5;
-let step = 'start', link, prev = null, prevImg = null, lightAsked = false, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
+let step = 'start', from = 'pair', way = 'upload',  link, prev = null, prevImg = null, lightAsked = false, person = '', visits = [], guide = null, wantZip = false, caps = {}, zoom = 1, light = false, frameImg = null, busy = false, cur = null, camera = null, phoneHere = false, timer = 0, zoomed = 0, zoomSet = false, spot = null;
 
-function go(s) { step = s; document.querySelectorAll('[data-step]').forEach(e => e.hidden = e.dataset.step !== s); $('err').hidden = true; $('model').disabled = s === 'work' || s === 'fit' || (!!prev && s !== 'start'); scrollTo(0, 0); }
+function go(s) { step = s; document.querySelectorAll('[data-step]').forEach(e => e.hidden = e.dataset.step !== s); $('err').hidden = true; $('model').disabled = s === 'work' || s === 'fit' || (!!prev && s !== 'start'); $('modelBox').hidden = s === 'start'; document.body.dataset.at = s; scrollTo(0, 0); }
 function fail(t) { $('err').textContent = t; $('err').hidden = false; $('err').scrollIntoView({ block: 'nearest' }); }
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 
 // ---- analysis (loads in the background from the start) ----
 let worker, waiting = new Map(), jobs = 0;
-function startWorker() { worker = new Worker('js/worker.js?v=15'); worker.onmessage = ({ data: d }) => { const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
+function startWorker() { worker = new Worker('js/worker.js?v=16'); worker.onmessage = ({ data: d }) => { const w = waiting.get(d.id); waiting.delete(d.id); d.error ? w.no(new Error(d.error)) : w.ok(d.r); };
   worker.onerror = e => { for (const w of waiting.values()) w.no(new Error(e.message || 'worker')); waiting.clear(); }; }
 startWorker();
 const ai = (m, move = []) => new Promise((ok, no) => { const id = ++jobs; waiting.set(id, { ok, no }); worker.postMessage({ id, ...m }, move); });
@@ -26,12 +26,21 @@ const here = n => fetch(`models/${n}.onnx`, { method: 'HEAD' }).then(r => r.ok, 
 $('model').append(...Object.entries(MODELS).map(([id, m]) => { const o = el('option', m.label); o.value = id; o.disabled = id !== 'mnv3'; o.hidden = !!m.hidden; return o; }));
 $('model').onchange = () => { try { localStorage.setItem('model', $('model').value); } catch {} if (step === 'report' && fresh && !prev) { fresh.r = null; finish(); } else warm(); }; // on the report: the same photo again with the other model
 const modelsReady = Promise.all(Object.entries(MODELS).map(async ([id, m]) => { const ok = id === 'mnv3' || (await Promise.all([m.file, m.stage].filter(Boolean).map(here))).every(Boolean), o = $('model').querySelector(`[value=${id}]`); o.disabled = !ok; if (!ok) o.title = 'Not added yet'; }))
-  .then(() => { let id; try { id = localStorage.getItem('model'); } catch {} if (id && MODELS[id] && !MODELS[id].hidden && !$('model').querySelector(`[value=${id}]`).disabled && step === 'start') $('model').value = id; warm(); });
+  .then(() => { let id; try { id = localStorage.getItem('model'); } catch {} if (id && MODELS[id] && !MODELS[id].hidden && !$('model').querySelector(`[value=${id}]`).disabled && ['start', 'setup'].includes(step)) $('model').value = id; warm(); });
 
 // ---- start ----
-$('first').onclick = () => { reset(); person = $('person').value.trim(); pair(); };
-$('second').onclick = () => { reset(); person = $('person').value.trim(); go('zip'); };
-const showGuide = () => import('./guide.js?v=15').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
+// Home page: three cards. from = the step that a new photo or an error goes back to when no phone is connected.
+function setup(w) { way = w; const up = w === 'upload'; from = up ? 'setup' : 'pair'; $('setTitle').textContent = up ? 'Upload an oral photo' : 'Connect two devices'; $('setText').textContent = up ? 'Use a sharp, bright photo taken close to the teeth.' : 'This screen shows the picture and has all the buttons. Your phone is the camera.'; $('upHere').hidden = !up; $('first').hidden = up; go('setup'); }
+$('mUpload').onclick = () => { reset(); setup('upload'); }; $('mTwo').onclick = () => { reset(); setup('two'); }; $('mProg').onclick = () => { reset(); from = 'pair'; person = ''; $('person').value = ''; go('zip'); };
+$('first').onclick = () => { reset(); from = 'pair'; person = $('person').value.trim(); pair(); };
+$('upHere').onclick = () => $('photoFile').click();
+function how() { from = 'how'; $('howPic').src = $('firstPic').src; $('howWho').textContent = [`Visit ${prev.visit}, ${prev.date}`, prev.view].filter(Boolean).join(' · '); go('how'); }
+$('howTwo').onclick = () => { from = 'pair'; pair(); }; $('howUp').onclick = () => { from = 'how'; $('photoFile').click(); };
+$('home').onclick = () => { if (step === 'work') return; if (['live', 'fit', 'report'].includes(step) && !confirm('Go to the home page? Results that you have not saved will be lost.')) return; reset(); $('person').value = ''; go('start'); };
+function drop(id, take) { const d = $(id); for (const n of ['dragenter', 'dragover']) d.addEventListener(n, e => { e.preventDefault(); d.classList.add('over'); }); for (const n of ['dragleave', 'drop']) d.addEventListener(n, e => { e.preventDefault(); d.classList.remove('over'); }); d.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) take(f); }); }
+for (const n of ['dragover', 'drop']) addEventListener(n, e => e.preventDefault()); // a file dropped beside the box must not replace the page
+drop('upHere', f => photo(f)); drop('zipHere', f => openZip(f));
+const showGuide = () => import('./guide.js?v=16').then(m => m.openGuide()).catch(() => fail('The guide did not load. Please check the internet and try again.')); $('guideBtn').onclick = showGuide; if (location.hash === '#guide') showGuide();
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { reset(); go('start'); });
 $('zipHere').onclick = () => $('zipFile').click();
 $('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openZip(f); };
@@ -40,7 +49,7 @@ function reset() { clearInterval(timer); link?.end(); link = null; prev = guide 
 async function openZip(blob) {
   try { const z = await R.readZip(blob), v = z.visits.at(-1), img = await createImageBitmap(v.files['original.jpg']); visits = z.visits; prev = v.json; prevImg = img; prevRoles = roles(prev); person ||= z.person; $('person').value = person; if ([...$('view').options].some(o => o.value === prev.view)) $('view').value = prev.view; guide = prev.teeth.length ? new Guide(img, prev) : null; wantZip = false; await modelsReady; const same = modelOf(prev); if ($('model').value !== same && !$('model').querySelector(`[value=${same}]`).disabled) { $('model').value = same; warm(); } } // both visits with the same model
   catch (e) { fail(e.message); return; }
-  $('err').hidden = true; if (link && phoneHere) live(); else if (link) $('pairText').textContent = pairHelp(); else pair();
+  $('err').hidden = true; if (link && phoneHere) live(); else if (link) $('pairText').textContent = pairHelp(); else { setLayers(); how(); }
 }
 const pairHelp = () => wantZip ? 'Open the camera of your phone and point it at this code. Then choose your ZIP file on the phone.' : 'Open the camera of your phone and point it at this code. Then allow the camera.';
 
@@ -133,7 +142,7 @@ addEventListener('keydown', e => { shiftAlone = e.key === 'Shift' && !e.ctrlKey 
 
 // ---- fitting the earlier visit on the new photo ----
 let fresh = null, fitDraw = 0; // fresh = { blob, img, r, info, cur, fitter, T, best, byHand }
-function openFit() { go('fit'); $('fitTitle').textContent = `Alignment with visit ${prev.visit}`; $('fitKey').replaceChildren(legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x]).concat([['Rectangle around the teeth of the last visit', R.FRAME], ['Teeth in the new photo', '#fff']]))); requestAnimationFrame(drawFitting); }
+function openFit() { go('fit'); $('fitAgain').textContent = anew(); $('fitTitle').textContent = `Alignment with visit ${prev.visit}`; $('fitKey').replaceChildren(legend(['sick', 'next', 'ok'].filter(x => prevRoles.includes(x)).map(x => ROLE[x]).concat([['Rectangle around the teeth of the last visit', R.FRAME], ['Teeth in the new photo', '#fff']]))); requestAnimationFrame(drawFitting); }
 function drawFitting() { fitDraw = 0; if (step !== 'fit' || !fresh) return; const c = $('fitC'), F = fresh, W = c.clientWidth * (devicePixelRatio || 1), k = W / F.img.width; if (!W) return; c.width = W; c.height = F.img.height * k; const g = c.getContext('2d'), u = Math.max(c.width, c.height) / 900; g.drawImage(F.img, 0, 0, c.width, c.height);
   g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.2 * u; g.setLineDash([4 * u, 4 * u]); for (const t of F.cur.teeth) { g.beginPath(); for (const [x, y] of t.outline) g.lineTo(x * c.width, y * c.height); g.closePath(); g.stroke(); } g.setLineDash([]);
   R.drawOverlay(g, prev, prevRoles, (x, y) => apply(F.T, x * prev.W, y * prev.H).map(v => v * k), u);
@@ -150,7 +159,8 @@ fc.addEventListener('wheel', e => { e.preventDefault(); fitChange(Math.exp(-Math
 $('fitIn').onclick = () => fitChange(1.01, 0, 0, 0); $('fitOut').onclick = () => fitChange(1 / 1.01, 0, 0, 0); $('fitL').onclick = () => fitChange(1, -Math.PI / 360, 0, 0); $('fitR').onclick = () => fitChange(1, Math.PI / 360, 0, 0);
 $('fitBest').onclick = () => { fresh.T = fresh.best.T; drawFitting(); }; $('fitOk').onclick = () => { if (step === 'fit') finish(); }; $('fitAgain').onclick = () => $('again').click(); $('refit').onclick = openFit; addEventListener('resize', () => step === 'fit' && drawFitting());
 $('fileShot').onclick = () => $('photoFile').click();
-$('photoFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { camera = null; take(f, true); } };
+$('photoFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) photo(f); };
+function photo(f) { if (!f.type.startsWith('image/')) return fail('This file is not a photo. Please choose a JPG or PNG photo.'); $('err').hidden = true; if (step === 'setup') person = $('person').value.trim(); camera = null; take(f, true); }
 
 // ---- photo -> report ----
 async function take(blob, own) {
@@ -163,7 +173,7 @@ async function take(blob, own) {
     fresh = { blob, img, r: null, info, cur: R.record(r, info) };
     if (prev && prev.teeth.length && fresh.cur.teeth.length) { const F = fresh; F.fitter = new Fitter(prev, F.cur); F.T = F.fitter.auto(); if (F.T) return openFit(); }
     await finish();
-  } catch (e) { console.error(e); if (link && phoneHere) live(); else go('pair'); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
+  } catch (e) { console.error(e); if (link && phoneHere) live(); else go(from); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
 }
 async function finish() {
   try {
@@ -179,7 +189,7 @@ async function finish() {
       const oldCam = visits.at(-1).files[camFile]; if (oldCam) c.pics.splice(2, 0, [camName + ' before', R.drawOriginal(await createImageBitmap(oldCam)), camKey.cloneNode(true)]);
       Object.assign(c.files, { 'overlay.jpg': await R.jpg(fit), 'change.jpg': await R.jpg(map), 'earlier_aligned.jpg': await R.jpg(before) }); }
     cur = c; json.explanation = { text: R.plainText(json), source: 'built-in text' }; show();
-  } catch (e) { console.error(e); if (link && phoneHere) live(); else go('pair'); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
+  } catch (e) { console.error(e); if (link && phoneHere) live(); else go(from); fail('The analysis did not work: ' + e.message + ' Please try again.'); }
 }
 // A tooth keeps the number of the earlier visit; teeth that were not there get new numbers
 function sameNumbers(v, c) { const to = new Map(c.teeth.map(t => [t.now, t.before])); let n = Math.max(...visits.flatMap(x => x.json.teeth.map(t => +t.tooth.slice(1))));
@@ -201,14 +211,15 @@ function show() {
       return [t.now, see(0, t.before_percent + '%'), see(1, t.now_percent + '%'), (t.change_points > 0 ? '+' : '') + t.change_points + ' points', t.before_stage === t.now_stage ? t.now_stage : `${t.before_stage} → ${t.now_stage}`, t.result]; }));
     $('chNote').textContent = `The earlier photo is turned and resized, so that both pictures show the same view. Changes up to ${c.limit_points} points can be measurement error, so they are not counted.` + (c.not_matched.now.length + c.not_matched.before.length ? ` Teeth that are not in both photos are left out (${c.not_matched.now.length} new, ${c.not_matched.before.length} earlier).` : ''); }
   $('sitesTitle').textContent = c ? `Possible caries sites now (visit ${v.visit})` : 'Possible caries sites'; rows($('sites'), R.SITE_HEAD, R.siteRows(v));
-  $('toPhone').hidden = !(link?.open && phoneHere); $('again').hidden = false;
+  $('toPhone').hidden = !(link?.open && phoneHere); $('again').hidden = false; $('again').textContent = anew();
 }
 async function zip(b) { const t = b.textContent; b.disabled = true; b.textContent = 'Preparing…'; try { cur.files['report.jpg'] = await R.jpg(R.drawReport(cur.json, person, [...cur.pair, ...cur.pics], cur.json.explanation.text)); return await R.makeZip(person, [...visits, cur]); } finally { b.disabled = false; b.textContent = t; } }
 const give = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 $('save').onclick = async () => { const z = await zip($('save')); give(z.blob, z.name); };
 $('data').onclick = async () => give(await R.dataFile(person, [...visits, cur]), R.fileName(person, cur.json, '_data.xlsx'));
 $('toPhone').onclick = async () => { const b = $('toPhone'), z = await zip(b); b.disabled = true; b.textContent = 'Sending…'; try { await link.send({ t: 'zip', name: z.name }, z.blob); b.textContent = 'Sent: press Save on the phone'; } catch { b.textContent = 'Not sent. Try again'; } b.disabled = false; };
-$('again').onclick = () => { if (link?.open && phoneHere) live(); else { link?.end(); link = null; phoneHere = false; pair(); } };
+$('again').onclick = () => { if (link?.open && phoneHere) live(); else if (from !== 'pair') go(from); else { link?.end(); link = null; phoneHere = false; pair(); } };
+const anew = () => link?.open && phoneHere || from === 'pair' ? 'Take the photo again' : 'Use another photo';
 $('fresh').onclick = () => { reset(); $('person').value = ''; go('start'); };
 addEventListener('pagehide', () => link?.end());
 go('start');

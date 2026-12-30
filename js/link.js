@@ -1,6 +1,6 @@
 // Connection between the two devices: direct (WebRTC). Free public message services (config.js) only help them
 // find each other; what passes there is encrypted with the key that is only in the QR code.
-import { MEETING_POINTS, STUN } from './config.js?v=15';
+import { MEETING_POINTS, STUN } from './config.js?v=16';
 const enc = new TextEncoder(), dec = new TextDecoder();
 const DC_PIECE = 16000, WEB_PIECE = 60000;
 const b64 = { to: b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
