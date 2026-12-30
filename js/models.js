@@ -8,3 +8,5 @@ globalThis.CARIES_MODELS = {
   convnex:     { label: 'convnext', name: 'UPerNet ConvNeXtV2-Nano (distilled from UPerNet and SegFormer)', file: 'convnex', thr: 0.35 },
   convnexcomb: { label: 'convnextcomb', hidden: true, name: 'UPerNet ConvNeXtV2-Nano for the outline, ConvNeXt-Tiny for the stage', file: 'convnex', stage: 'convnex_stage', thr: 0.35 },
 };
+// The model of a new visitor. mnv3 is used when the files of this one are missing.
+globalThis.DEFAULT_MODEL = 'convnex';

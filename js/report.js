@@ -1,6 +1,6 @@
 // Pictures, text and ZIP of the report.
-import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse, frameOf, corners } from './geometry.js?v=16';
-import { makeXlsx, dataSheets } from './xlsx.js?v=16';
+import { LIMIT_POINTS, MIN_OVERLAP, ROLE, apply, inverse, frameOf, corners } from './geometry.js?v=17';
+import { makeXlsx, dataSheets } from './xlsx.js?v=17';
 export const STAGES = ['Initial', 'Moderate', 'Advanced'], COLOR = { Initial: '#3cc83c', Moderate: '#ffa500', Advanced: '#e62828' };
 export const FRAME = '#a97bff';
 export const CHANGE = [null, ['New', '#eb4034'], ['Still there', '#f0b020'], ['No longer seen', '#38be78']];
@@ -103,10 +103,10 @@ export function drawReport(v, person, pics, text) {
 // ---- ZIP ----
 const clean = s => (s || '').normalize('NFKC').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 export const dataFile = (person, visits) => makeXlsx(dataSheets(person, visits.map(x => x.json)));
-export const fileName = (person, v, end) => `${['FaithLab', clean(person), v.date, 'visit' + v.visit].filter(Boolean).join('_')}${end}`;
+export const fileName = (person, v, end) => `${['FaithDent', clean(person), v.date, 'visit' + v.visit].filter(Boolean).join('_')}${end}`;
 export async function makeZip(person, visits) {
   const z = new JSZip(), v = visits.at(-1);
-  z.file('FaithLab_data.xlsx', await dataFile(person, visits));
+  z.file('FaithDent_data.xlsx', await dataFile(person, visits));
   z.file('result.json', JSON.stringify({ format: 'faithlab-web', version: 1, person: person || null, note: 'Screening aid, not a diagnosis.', visits: visits.map(x => x.json) }, null, 1));
   for (const x of visits) for (const [n, b] of Object.entries(x.files)) z.file(`visit_${x.json.visit}/${n}`, b);
   return { name: fileName(person, v.json, '.zip'), blob: await z.generateAsync({ type: 'blob', compression: 'STORE' }) };
